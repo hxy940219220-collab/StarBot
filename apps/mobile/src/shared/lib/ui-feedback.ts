@@ -9,6 +9,8 @@ const SAMPLE_RATE = 24_000;
 export type UiSoundKind =
   | "tap"
   | "botTap"
+  | "poke"
+  | "celebrate"
   | "open"
   | "close"
   | "tick"
@@ -62,6 +64,15 @@ const SOUND_RECIPES: Readonly<Record<UiSoundKind, readonly ToneNote[]>> = {
     { startMs: 0, durationMs: 58, freqStart: 523.25, freqEnd: 587.33, gain: 0.19, harmonic: 0.2 },
     { startMs: 26, durationMs: 62, freqStart: 783.99, freqEnd: 880, gain: 0.12, harmonic: 0.12 },
   ],
+  poke: [
+    { startMs: 0, durationMs: 52, freqStart: 587.33, freqEnd: 783.99, gain: 0.18, harmonic: 0.22 },
+    { startMs: 36, durationMs: 74, freqStart: 880, freqEnd: 1046.5, gain: 0.16, harmonic: 0.18 },
+  ],
+  celebrate: [
+    { startMs: 0, durationMs: 62, freqStart: 523.25, freqEnd: 587.33, gain: 0.16, harmonic: 0.2 },
+    { startMs: 48, durationMs: 66, freqStart: 659.25, freqEnd: 783.99, gain: 0.17, harmonic: 0.22 },
+    { startMs: 98, durationMs: 110, freqStart: 1046.5, freqEnd: 1174.66, gain: 0.18, harmonic: 0.22 },
+  ],
   open: [
     { startMs: 0, durationMs: 60, freqStart: 440, freqEnd: 523.25, gain: 0.16, harmonic: 0.18 },
     { startMs: 36, durationMs: 78, freqStart: 659.25, freqEnd: 740, gain: 0.16, harmonic: 0.14 },
@@ -89,6 +100,8 @@ const SOUND_RECIPES: Readonly<Record<UiSoundKind, readonly ToneNote[]>> = {
 };
 
 const pcmCache = new Map<UiSoundKind, Uint8Array>();
+let lastCelebrateAt = 0;
+const CELEBRATE_COOLDOWN_MS = 2200;
 
 function synthesizePcm(kind: UiSoundKind): Uint8Array {
   const cached = pcmCache.get(kind);
@@ -150,6 +163,17 @@ export const uiFeedback = {
   botTap(): void {
     void haptics.impact("light");
     playUiSound("botTap");
+  },
+  poke(): void {
+    void haptics.impact("light");
+    playUiSound("poke");
+  },
+  celebrate(): void {
+    const now = Date.now();
+    if (now - lastCelebrateAt < CELEBRATE_COOLDOWN_MS) return;
+    lastCelebrateAt = now;
+    void haptics.notification("success");
+    playUiSound("celebrate");
   },
   open(): void {
     void haptics.impact("light");

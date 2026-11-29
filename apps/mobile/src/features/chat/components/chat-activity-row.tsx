@@ -1,8 +1,18 @@
 import type { AvatarMood } from "@starbot/brand/bloub-avatar-motion";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { type ColorValue, Pressable, View } from "react-native";
-import Animated, { cubicBezier, Easing, ReduceMotion, withTiming } from "react-native-reanimated";
+import Animated, {
+  cancelAnimation,
+  cubicBezier,
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from "react-native-reanimated";
 import { BloubAvatarPreview } from "@/features/agents/components/bloub-avatar";
 import type { MobileAgent } from "@/features/workspace/model/workspace-types";
 import { haptics } from "@/shared/lib/haptics";
@@ -85,6 +95,36 @@ export function ChatActivityRow({
   const reducedMotion = useReducedMotion();
   const [pressed, setPressed] = useState(false);
   const { onPress } = spec;
+  const aurora = useSharedValue(0);
+  const showAurora = Boolean(spec.agent && spec.shimmer && !reducedMotion);
+
+  useEffect(() => {
+    if (!showAurora) {
+      cancelAnimation(aurora);
+      aurora.set(0);
+      return;
+    }
+    aurora.set(
+      withRepeat(
+        withSequence(
+          withTiming(1, { duration: 1050, easing: Easing.inOut(Easing.sin), reduceMotion: ReduceMotion.System }),
+          withTiming(0, { duration: 1050, easing: Easing.inOut(Easing.sin), reduceMotion: ReduceMotion.System }),
+        ),
+        -1,
+        false,
+      ),
+    );
+    return () => cancelAnimation(aurora);
+  }, [aurora, showAurora]);
+
+  const auroraStyle = useAnimatedStyle(() => {
+    const tVal = aurora.get();
+    return {
+      opacity: 0.22 + tVal * 0.34,
+      transform: [{ scale: 0.96 + tVal * 0.16 }],
+    };
+  });
+
   return (
     <Animated.View entering={activityEntering} exiting={activityExiting}>
       <Pressable
@@ -111,17 +151,36 @@ export function ChatActivityRow({
           }}
         >
           {spec.agent ? (
-            <BloubAvatarPreview
-              agentId={spec.agent.id}
-              serverId={spec.agent.serverId}
-              hue={spec.agent.avatarHue}
-              color={spec.agent.avatarColor}
-              seed={spec.agent.avatarSeed}
-              size={36}
-              disconnected={!spec.online}
-              mood={spec.mood}
-              animateIdle={spec.animateAvatar}
-            />
+            <View className="relative items-center justify-center">
+              {showAurora ? (
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    {
+                      position: "absolute",
+                      width: 44,
+                      height: 44,
+                      borderRadius: 22,
+                      backgroundColor: "rgba(139, 92, 246, 0.22)",
+                      borderWidth: 1.5,
+                      borderColor: "rgba(167, 139, 250, 0.55)",
+                    },
+                    auroraStyle,
+                  ]}
+                />
+              ) : null}
+              <BloubAvatarPreview
+                agentId={spec.agent.id}
+                serverId={spec.agent.serverId}
+                hue={spec.agent.avatarHue}
+                color={spec.agent.avatarColor}
+                seed={spec.agent.avatarSeed}
+                size={36}
+                disconnected={!spec.online}
+                mood={spec.mood}
+                animateIdle={spec.animateAvatar}
+              />
+            </View>
           ) : null}
           <View className="min-w-0 flex-1">
             <ThinkingTextGradient

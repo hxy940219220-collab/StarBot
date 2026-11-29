@@ -27,6 +27,7 @@ import { type AvatarFace, avatarSeedForStyledFace, randomAvatarFace } from "@/fe
 import { haptics } from "@/shared/lib/haptics";
 import { isAndroid } from "@/shared/lib/platform";
 import { useText } from "@/shared/lib/text";
+import { uiFeedback } from "@/shared/lib/ui-feedback";
 import type { AgentPhotoProps } from "./agent-photo";
 
 const PREVIEW_SIZE = 148;
@@ -99,6 +100,7 @@ export function AgentAppearancePicker({
 }: AgentAppearancePickerProps) {
   const { t } = useText();
   const [firstSeed] = useState(seed);
+  const [pokeCount, setPokeCount] = useState(0);
   const faceKey = agentId ?? firstSeed;
   const targetColor = avatarHeadColor(seed, hue, color);
   const style = avatarStyleForSeed(seed);
@@ -141,16 +143,28 @@ export function AgentAppearancePicker({
         })}
       >
         {colorGlow ? <AgentColorGlow color={targetColor} centerY={PREVIEW_SIZE / 2} height={GLOW_HEIGHT} /> : null}
-        <BloubAvatarPreview
-          agentId={agentId}
-          serverId={serverId}
-          imageUrl={imageUrl}
-          seed={seed}
-          hue={hue}
-          color={color}
-          size={PREVIEW_SIZE}
-          transition="pop"
-        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("mobile.agent.appearance.preview", {
+            name: name.trim() || t("mobile.agent.appearance.newAgent"),
+          })}
+          onPress={() => {
+            setPokeCount((c) => c + 1);
+            uiFeedback.poke();
+          }}
+        >
+          <BloubAvatarPreview
+            agentId={agentId}
+            serverId={serverId}
+            imageUrl={imageUrl}
+            seed={seed}
+            hue={hue}
+            color={color}
+            size={PREVIEW_SIZE}
+            transition="pop"
+            pokeTrigger={pokeCount}
+          />
+        </Pressable>
       </View>
       {nameField}
       {photoField ? (

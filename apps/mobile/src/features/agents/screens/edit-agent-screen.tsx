@@ -281,6 +281,7 @@ function AgentForm({
   const [proactiveOpen, setProactiveOpen] = useState(false);
   const [proactiveSaving, setProactiveSaving] = useState(false);
   const [optimisticTone, setOptimisticTone] = useState<StarBotPersonaTone | null>(null);
+  const [pokeCount, setPokeCount] = useState(0);
 
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -590,31 +591,40 @@ function AgentForm({
         {/* FULL-SCREEN DESKTOP-MATCHED 星友档案 (Crisp white cards on soft canvas + single-line right alignment) */}
         {page === "info" ? (
           <>
-            {/* 3D Character Hero */}
+            {/* 3D Character Hero — tap mascot to pet/bounce, tap pencil badge to change appearance */}
             <View className="items-center pt-1 pb-2">
               <AgentColorGlow color={avatarHeadColor(avatarSeed, avatarHue, avatarColor)} centerY={62} height={200} />
-              <SpringPressable
-                feedback="botTap"
-                scaleTo={0.93}
-                className="self-center"
-                accessibilityRole="button"
-                accessibilityLabel={t("mobile.agent.edit.appearance")}
-                onPress={() =>
-                  router.push({
-                    pathname: "/agent-info/[agentId]/appearance",
-                    params: { agentId: agent.id, serverId: agent.serverId },
-                  })
-                }
-              >
-                <BloubAvatarPreview
-                  agentId={agent.id}
-                  serverId={agent.serverId}
-                  seed={avatarSeed}
-                  hue={avatarHue}
-                  color={avatarColor}
-                  size={126}
-                />
-                <View
+              <View className="self-center">
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={agent.name}
+                  onPress={() => {
+                    setPokeCount((c) => c + 1);
+                    uiFeedback.poke();
+                  }}
+                >
+                  <BloubAvatarPreview
+                    agentId={agent.id}
+                    serverId={agent.serverId}
+                    seed={avatarSeed}
+                    hue={avatarHue}
+                    color={avatarColor}
+                    size={126}
+                    pokeTrigger={pokeCount}
+                  />
+                </Pressable>
+                <SpringPressable
+                  feedback="botTap"
+                  scaleTo={0.88}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel={t("mobile.agent.edit.appearance")}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/agent-info/[agentId]/appearance",
+                      params: { agentId: agent.id, serverId: agent.serverId },
+                    })
+                  }
                   style={{
                     position: "absolute",
                     right: agent.avatarUrl ? 0 : 6,
@@ -634,8 +644,8 @@ function AgentForm({
                   }}
                 >
                   <Pencil color={String(foreground)} size={13} />
-                </View>
-              </SpringPressable>
+                </SpringPressable>
+              </View>
             </View>
 
             {/* 星友昵称 + 灵魂人设 (Pure white elevated input fields) */}

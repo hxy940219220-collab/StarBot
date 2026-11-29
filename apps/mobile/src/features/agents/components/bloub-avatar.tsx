@@ -93,6 +93,7 @@ interface AvatarPreviewOptions {
   disconnected?: boolean;
   mood?: AvatarMood;
   transition?: PlushTransition;
+  pokeTrigger?: number;
 }
 
 export const BloubAvatarPreview = memo(function BloubAvatarPreview(
@@ -115,6 +116,7 @@ export const BloubAvatarPreview = memo(function BloubAvatarPreview(
         paused={props.paused}
         disconnected={props.disconnected}
         transition={props.transition}
+        pokeTrigger={props.pokeTrigger}
       />
     </AgentPhoto>
   );
@@ -130,6 +132,7 @@ const PlushAvatar = memo(function PlushAvatar({
   paused = false,
   disconnected = false,
   transition = "cut",
+  pokeTrigger = 0,
 }: {
   seed: string;
   hue: AvatarHue | null;
@@ -140,6 +143,7 @@ const PlushAvatar = memo(function PlushAvatar({
   paused?: boolean;
   disconnected?: boolean;
   transition?: PlushTransition;
+  pokeTrigger?: number;
 }) {
   const facesMove = useMotionPreference("agentFaces");
   const wantsMotion = facesMove && !paused && !disconnected && (avatarMoodIsBusy(mood) || animateIdle);
@@ -165,6 +169,7 @@ const PlushAvatar = memo(function PlushAvatar({
           mood={mood}
           animate={animate}
           disconnected={disconnected}
+          pokeTrigger={pokeTrigger}
         />
       </Animated.View>
     </Animated.View>
