@@ -6,6 +6,12 @@ export const TEAM_PROTOCOL_V2_CHANNELS = {
   events: "starbot-team-v2-events",
   files: "starbot-team-v2-files",
 } as const;
+export const LEGACY_TEAM_PROTOCOL_V2_CHANNELS = {
+  rpc: "openbot-team-v2-rpc",
+  events: "openbot-team-v2-events",
+  files: "openbot-team-v2-files",
+} as const;
+export type TeamProtocolV2AuthDomain = "starbot-team-v2-auth" | "openbot-team-v2-auth";
 export const TEAM_PROTOCOL_V2_MAX_FILE_BYTES = 100 * 1024 * 1024;
 export const TEAM_PROTOCOL_V2_MAX_FILE_SET_BYTES = 250 * 1024 * 1024;
 export const TEAM_PROTOCOL_V2_MAX_BINARY_FRAME_BYTES = 64 * 1024;
@@ -261,6 +267,7 @@ export function encodeTeamProtocolV2Frame(
 }
 
 export function teamProtocolV2AuthenticationTranscript(input: {
+  domain?: TeamProtocolV2AuthDomain;
   hostId: string;
   sessionId: string;
   ticket: string;
@@ -271,7 +278,7 @@ export function teamProtocolV2AuthenticationTranscript(input: {
   hostFingerprint: string;
 }): string {
   return JSON.stringify([
-    "starbot-team-v2-auth",
+    input.domain ?? "starbot-team-v2-auth",
     input.hostId,
     input.sessionId,
     input.ticket,

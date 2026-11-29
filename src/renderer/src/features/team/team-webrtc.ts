@@ -8,7 +8,7 @@ import {
   type SignalServerMessage,
 } from "@starbot/contracts/signal-protocol/messages";
 import { BROWSER_EGRESS_CHANNEL } from "@starbot/contracts/team-protocol/browser-egress-v1";
-import { TEAM_PROTOCOL_V2_CHANNELS } from "@starbot/contracts/team-protocol/v2";
+import { LEGACY_TEAM_PROTOCOL_V2_CHANNELS, TEAM_PROTOCOL_V2_CHANNELS } from "@starbot/contracts/team-protocol/v2";
 import { sourceText } from "@starbot/i18n/source";
 import { iceCandidateRoute } from "@starbot/team-client/ice-diagnostics";
 import { encodeTeamWebRtcPayload, TeamWebRtcPayloadDecoder } from "./team-webrtc-framing";
@@ -663,7 +663,10 @@ function createPeerConnection(state: PeerState, iceServers: RTCIceServer[]): RTC
     });
   };
   connection.ondatachannel = (event) => {
-    if (event.channel.label === BROWSER_EGRESS_CHANNEL && state.role === "host") {
+    if (
+      (event.channel.label === BROWSER_EGRESS_CHANNEL || event.channel.label === "openbot.browser-egress.v1") &&
+      state.role === "host"
+    ) {
       bindEgressChannel(state, event.channel);
       return;
     }
@@ -1119,10 +1122,10 @@ function requirePeer(peerId: string): PeerState {
 }
 
 function channelKind(label: string): "rpc" | "events" | "files" | "desktop" | null {
-  if (label === TEAM_PROTOCOL_V2_CHANNELS.rpc) return "rpc";
-  if (label === TEAM_PROTOCOL_V2_CHANNELS.events) return "events";
-  if (label === TEAM_PROTOCOL_V2_CHANNELS.files) return "files";
-  if (label === "starbot.remote-desktop.signal.v1") return "desktop";
+  if (label === TEAM_PROTOCOL_V2_CHANNELS.rpc || label === LEGACY_TEAM_PROTOCOL_V2_CHANNELS.rpc) return "rpc";
+  if (label === TEAM_PROTOCOL_V2_CHANNELS.events || label === LEGACY_TEAM_PROTOCOL_V2_CHANNELS.events) return "events";
+  if (label === TEAM_PROTOCOL_V2_CHANNELS.files || label === LEGACY_TEAM_PROTOCOL_V2_CHANNELS.files) return "files";
+  if (label === "starbot.remote-desktop.signal.v1" || label === "openbot.remote-desktop.signal.v1") return "desktop";
   return null;
 }
 

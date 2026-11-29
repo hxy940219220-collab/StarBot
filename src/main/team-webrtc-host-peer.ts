@@ -119,7 +119,7 @@ import {
   TEAM_PROTOCOL_V10_ABSENT_LIMIT,
 } from "@starbot/contracts/team-protocol/v10";
 import { sourceText } from "@starbot/i18n/source";
-import { Context, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime } from "effect";
 import type * as Ws from "ws";
 import type { VerifiedRemoteSessionTicket } from "./central-auth-manager";
 import { contentDispositionFileName } from "./content-disposition";
@@ -394,13 +394,25 @@ export class TeamWebRtcHostPeer {
     const authFrame = channel === "rpc" && isString(data) ? authenticationFrame(data) : null;
     if (authFrame?.type === "auth-init") {
       this.#dispatch(
-        this.#handleAuthentication(peerId, authFrame).pipe(Effect.catchCause(() => this.#failProtocol(peerId))),
+        this.#handleAuthentication(peerId, authFrame).pipe(
+          Effect.catchCause((cause) =>
+            Effect.sync(() => console.warn("[webrtc-host-peer] auth-init failed:", Cause.pretty(cause))).pipe(
+              Effect.andThen(this.#failProtocol(peerId)),
+            ),
+          ),
+        ),
       );
       return;
     }
     if (authFrame?.type === "auth-complete") {
       this.#dispatch(
-        this.#completeAuthentication(peerId, authFrame).pipe(Effect.catchCause(() => this.#failProtocol(peerId))),
+        this.#completeAuthentication(peerId, authFrame).pipe(
+          Effect.catchCause((cause) =>
+            Effect.sync(() => console.warn("[webrtc-host-peer] auth-complete failed:", Cause.pretty(cause))).pipe(
+              Effect.andThen(this.#failProtocol(peerId)),
+            ),
+          ),
+        ),
       );
       return;
     }
@@ -465,14 +477,14 @@ export class TeamWebRtcHostPeer {
       claims.userId !== pending.userId ||
       claims.membershipId !== pending.membershipId ||
       claims.role !== pending.role ||
-      claims.clientPublicKey !== frame.clientPublicKey ||
+      claims.clientPublicKey?.trim() !== frame.clientPublicKey.trim() ||
       claims.sessionExpiresAt !== pending.sessionExpiresAt
     ) {
       return yield* new RemoteWorkflowError({
         cause: new Error("The client ticket does not match the Signal connection."),
       });
     }
-    const transcript = teamProtocolV2AuthenticationTranscript({
+    const transcriptInput = {
       hostId: this.#hostId,
       sessionId: claims.sessionId,
       ticket: frame.ticket,
@@ -480,24 +492,29 @@ export class TeamWebRtcHostPeer {
       clientNonce: frame.clientNonce,
       clientFingerprint: binding.remoteFingerprint,
       hostFingerprint: binding.localFingerprint,
-    });
-    if (
-      !(yield* remoteDecode(() =>
-        verify(null, Buffer.from(transcript), frame.clientPublicKey, Buffer.from(frame.signature, "base64url")),
-      ))
-    ) {
+    };
+    const signatureBytes = Buffer.from(frame.signature, "base64url");
+    let matchedDomain: "starbot-team-v2-auth" | "openbot-team-v2-auth" | null = null;
+    for (const candidateDomain of ["starbot-team-v2-auth", "openbot-team-v2-auth"] as const) {
+      const candidateTranscript = teamProtocolV2AuthenticationTranscript({
+        ...transcriptInput,
+        domain: candidateDomain,
+      });
+      if (
+        yield* remoteDecode(() => verify(null, Buffer.from(candidateTranscript), frame.clientPublicKey, signatureBytes))
+      ) {
+        matchedDomain = candidateDomain;
+        break;
+      }
+    }
+    if (!matchedDomain) {
       return yield* new RemoteWorkflowError({ cause: new Error("The client proof of possession is invalid.") });
     }
     const hostNonce = randomBytes(32).toString("base64url");
     const responseTranscript = teamProtocolV2AuthenticationTranscript({
-      hostId: this.#hostId,
-      sessionId: claims.sessionId,
-      ticket: frame.ticket,
-      clientPublicKey: frame.clientPublicKey,
-      clientNonce: frame.clientNonce,
+      ...transcriptInput,
+      domain: matchedDomain,
       hostNonce,
-      clientFingerprint: binding.remoteFingerprint,
-      hostFingerprint: binding.localFingerprint,
     });
     this.#authenticationCompletion = { claims, clientNonce: frame.clientNonce, hostNonce };
     yield* HostPeerTransport.use((transport) =>

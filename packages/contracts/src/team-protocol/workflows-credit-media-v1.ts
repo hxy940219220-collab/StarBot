@@ -39,7 +39,7 @@ const option = fields({
 const model = fields(
   {
     id: identifier,
-    provider: oneOf("starbot"),
+    provider: oneOf("starbot", "openbot"),
     providerModel: identifier,
     name: string(160),
     maker: string(120),
@@ -52,13 +52,12 @@ const model = fields(
   { options: list(option, 16), inputs: list(input, 4) },
 );
 
+const creditBalanceField = nullable(fields({ available: creditAmount, quota: nullable(creditAmount) }));
+
 export const WORKFLOWS_CREDIT_MEDIA_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   [WORKFLOWS_CREDIT_MEDIA_ROUTES.catalog, adminRoute(empty, fields({ models: list(model, 1000) }))],
   [
     WORKFLOWS_CREDIT_MEDIA_ROUTES.credits,
-    adminRoute(
-      empty,
-      fields({ starbot: nullable(fields({ available: creditAmount, quota: nullable(creditAmount) })) }),
-    ),
+    adminRoute(empty, fields({ starbot: creditBalanceField }, { openbot: creditBalanceField })),
   ],
 ]);

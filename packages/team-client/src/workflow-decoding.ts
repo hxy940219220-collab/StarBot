@@ -182,7 +182,7 @@ export function decodeRemoteHiggsfieldCredits(value: unknown): { higgsfield: Wor
 
 export function decodeRemoteCreditMediaCredits(value: unknown): { starbot: WorkflowMediaCreditBalance | null } {
   if (!isDynamicRecord(value)) throw new Error("Invalid remote workflow credits.");
-  return { starbot: remoteCreditBalance(value.starbot) };
+  return { starbot: remoteCreditBalance("starbot" in value ? value.starbot : value.openbot) };
 }
 
 function remoteAccountList<T>(value: unknown, item: (entry: unknown) => entry is T): T[] {

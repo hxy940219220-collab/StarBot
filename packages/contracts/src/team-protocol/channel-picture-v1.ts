@@ -8,6 +8,7 @@ export const CHANNEL_PICTURE_ROUTES = { image: "/v1/channels/image" } as const;
 
 const ICON_NAME = /^[a-z][a-z0-9-]{0,39}$/u;
 const IMAGE_URL_PREFIX = "starbot-avatar://channel/";
+const LEGACY_IMAGE_URL_PREFIX = "openbot-avatar://channel/";
 const IMAGE_URL_LIMIT = 2048;
 
 function pathname(path: string): string {
@@ -35,7 +36,11 @@ function icon(value: unknown): TeamProtocolV2Json {
 
 function imageUrl(value: unknown): TeamProtocolV2Json {
   if (value === null) return null;
-  if (!isString(value) || value.length > IMAGE_URL_LIMIT || !value.startsWith(IMAGE_URL_PREFIX))
+  if (
+    !isString(value) ||
+    value.length > IMAGE_URL_LIMIT ||
+    (!value.startsWith(IMAGE_URL_PREFIX) && !value.startsWith(LEGACY_IMAGE_URL_PREFIX))
+  )
     throw new Error("Invalid channel image.");
   return value;
 }

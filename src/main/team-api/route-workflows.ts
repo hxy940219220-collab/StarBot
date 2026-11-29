@@ -449,8 +449,10 @@ export async function routeWorkflows(
     return json(200, { models: (await run(workflows.mediaCatalog("starbot"))).models });
   if (path === WORKFLOWS_CREDIT_MEDIA_UNAVAILABLE_ROUTES.list)
     return json(200, { models: (await run(workflows.mediaCatalog("starbot"))).unavailable ?? [] });
-  if (path === WORKFLOWS_CREDIT_MEDIA_ROUTES.credits)
-    return json(200, { starbot: (await run(workflows.mediaCredits("starbot"))).starbot ?? null });
+  if (path === WORKFLOWS_CREDIT_MEDIA_ROUTES.credits) {
+    const balance = (await run(workflows.mediaCredits("starbot"))).starbot ?? null;
+    return json(200, { starbot: balance, openbot: balance });
+  }
   if (path === WORKFLOWS_MEDIA_CATALOG_ROUTES.price || path === WORKFLOWS_MEDIA_CATALOG_V2_ROUTES.price)
     return json(200, await run(workflows.mediaPrice(parse(parseWorkflowMediaPrice, body))));
   if (!github) return "unmatched";

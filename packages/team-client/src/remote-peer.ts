@@ -2332,10 +2332,10 @@ export function createRemoteTeamPeer(
   }
 
   function channelKind(label: string): ChannelKind | null {
-    if (label === TEAM_PROTOCOL_V2_CHANNELS.rpc) return "rpc";
-    if (label === TEAM_PROTOCOL_V2_CHANNELS.events) return "events";
-    if (label === TEAM_PROTOCOL_V2_CHANNELS.files) return "files";
-    if (label === "starbot.remote-desktop.signal.v1") return "desktop";
+    if (label === TEAM_PROTOCOL_V2_CHANNELS.rpc || label === "openbot-team-v2-rpc") return "rpc";
+    if (label === TEAM_PROTOCOL_V2_CHANNELS.events || label === "openbot-team-v2-events") return "events";
+    if (label === TEAM_PROTOCOL_V2_CHANNELS.files || label === "openbot-team-v2-files") return "files";
+    if (label === "starbot.remote-desktop.signal.v1" || label === "openbot.remote-desktop.signal.v1") return "desktop";
     return null;
   }
 
