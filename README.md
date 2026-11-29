@@ -1,61 +1,146 @@
-# StarBot
+# StarBot · 星友
 
 [![CI](https://github.com/hxy940219220-collab/StarBot/actions/workflows/ci.yml/badge.svg)](https://github.com/hxy940219220-collab/StarBot/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-PolyForm_Noncommercial_1.0.0-blue.svg)](LICENSE)
 
-StarBot is a local-first desktop workspace for persistent AI teammates. It supports the local
-[Codex App Server](https://learn.chatgpt.com/docs/app-server) and
-[Claude Code](https://code.claude.com/docs/en/overview), plus [Grok CLI](https://docs.x.ai/build/overview),
-OpenCode, Gemini, [Cursor CLI](https://cursor.com/cli), [Cline CLI](https://cline.bot/cli), [Kimi Code CLI](https://github.com/MoonshotAI/kimi-cli),
-[Devin CLI](https://cli.devin.ai), [GitHub Copilot CLI](https://github.com/github/copilot-cli), [Mistral Vibe](https://github.com/mistralai/mistral-vibe), and [Hermes Agent](https://hermes-agent.nousresearch.com) through ACP. It gives every agent its own workspace and
-conversation, and provides local queues, file transfers, an embedded browser, and agent-to-agent
-messaging in one desktop app.
+**StarBot（星友）** 是一个本地优先、多模型驱动的十二星座 3D 软陶 AI 伙伴工作台（支持 macOS / Windows / Linux 桌面端与 iOS 手机端直连）。  
+一键接入本机订阅与第三方 API 模型——全面覆盖 **ChatGPT / Codex、Grok、Claude、Gemini、WorkBuddy（国产）、Pi、Muse、Kimi、OpenClaw、Hermes、Cursor、Cline、Devin、Mistral**，以及 **DeepSeek、通义千问 Qwen、智谱 GLM、MiniMax、小米 MiMo、OpenRouter、阶跃星辰、Ollama / LM Studio** 等主流平台；让每位星座星友拥有独立工作区、长期记忆、定时叮嘱、内置浏览器、群聊协作、全屏无背景悬浮窗与 MacBook 顶部刘海灵动岛。
 
-StarBot is ready for production use. A new release ships almost every day.
-
-## StarBot Desktop（星友桌面端 · macOS / Windows / Linux）
-
-StarBot Desktop 是本地优先的多星友 AI 协作桌面工作台，支持多位十二星座软陶星友与群聊并行协作、多步工具调用轨迹展示、自然女声神经语音朗读、全屏无背景悬浮星友与顶部刘海灵动岛联动。
+StarBot is a local-first desktop & mobile workspace for persistent AI teammates. It connects directly to local CLI agents ([Codex](https://learn.chatgpt.com/docs/app-server), [Claude Code](https://code.claude.com/docs/en/overview), [Grok CLI](https://docs.x.ai/build/overview), Gemini, WorkBuddy, Pi, Muse, OpenClaw, [Hermes Agent](https://hermes-agent.nousresearch.com), [Cursor CLI](https://cursor.com/cli), [Cline CLI](https://cline.bot/cli), [Kimi Code CLI](https://github.com/MoonshotAI/kimi-cli), [Devin CLI](https://cli.devin.ai), [Mistral Vibe](https://github.com/mistralai/mistral-vibe)) and 14+ OpenAI/Anthropic-compatible API providers, giving every agent its own workspace, long-term memory, schedules, embedded browser, and multi-agent group chats.
 
 <p align="center">
-  <img src="docs/images/desktop/hero-workspace.png" alt="StarBot Desktop 主工作台实拍：星友与群聊列表、多步任务执行对话、右侧星友档案面板" width="100%" />
+  <img src="docs/images/desktop/hero-workspace.png" alt="StarBot Desktop 主工作台实拍：十二星座星友与群聊列表、多步任务执行轨迹、自然女声朗读与右侧星友档案" width="100%" />
 </p>
 
-### 1. 全屏无背景悬浮星友 & 顶部刘海灵动岛
+---
 
-- **全屏无背景悬浮星友**：3D 星座软陶角色支持全屏自由拖拽与屏幕边缘半隐藏贴靠；鼠标靠近展开四颗零遮挡圆弧功能键（模型与上下文用量、按「本机模型 / API 模型」两级切换模型、语音快聊、展开或切换星友）；右键呼出快捷菜单支持 `70%–140%` 实时尺寸缩放与一键隐藏；执行任务时在角色正上方居中展示思考与完成预览提示。
-- **顶部刘海灵动岛**：默认空闲自动隐身，鼠标移近刘海呼出星友状态胶囊，实时联动录音计时、思考状态与最新回复预览。
+## 核心亮点与真实界面一览（StarBot Desktop）
+
+### 1. 多模型大脑引擎：本机订阅直连 + 14 家主流 API 平台全打通
+
+无需为每个工具反复切换窗口——StarBot 在「模型中心」将**本机已安装/已订阅的 CLI Agent** 与**第三方 API Key / 本地模型**统一纳管，不同星座星友可以自由混搭不同大脑引擎，还支持在悬浮星友上按「本机模型 / API 模型」两级热切换：
+
+| 接入方式 | 支持的模型与引擎 | 亮点说明 |
+| :--- | :--- | :--- |
+| **国际前沿 CLI 订阅** | **ChatGPT / Codex (OpenAI)**、**Grok (xAI)**、**Claude Code (Anthropic)**、**Gemini (Google / Antigravity)** | 直接复用你本机已登录的订阅账号与额度，免额外 API 费用 |
+| **国产 & 特色 Agent 引擎** | **WorkBuddy**（支持微信/网页登录，含免费混元模型）、**Kimi Code**（月之暗面）、**Pi**、**Muse**、**OpenClaw**、**Hermes Agent** | 一键扫描本机可用 Agent，开箱即用、支持独立工作区与工具调用 |
+| **开发者工具链与 ACP** | **Cursor CLI**、**Cline CLI**、**Devin CLI**、**Mistral Vibe**、自定义 **ACP Agent** | 完整支持本地文件读写、终端命令与多步代理任务 |
+| **14 家主流 API 平台 + 本地模型** | **OpenRouter、DeepSeek、Qwen 通义千问、GLM 智谱、MiniMax、MiMo 小米、Step 阶跃星辰、Hyper、Claude API、OpenAI API、Gemini API、Grok API、Muse**，以及 **Ollama / LM Studio** 等自定义 OpenAI / Anthropic 兼容接口 | 点选预设自动填好接口地址与模型名，与本机 CLI 完全独立并存 |
+
+<p align="center">
+  <img src="docs/images/desktop/models-center.png" alt="StarBot 模型中心实拍：本机 CLI Agent 一键扫描接入与 14 家主流平台 API Key 一键预设" width="100%" />
+</p>
+
+---
+
+### 2. 十二星座 3D 软陶形象图鉴 & 专属星友工坊
+
+每一位 AI 助手不再是冷冰冰的机器人图标，而是拥有独特造型的 **十二星座 3D 软陶星友**——**白羊（卷角珊瑚羊）、金牛（抹茶奶角牛）、双子（贴贴双子豆）、巨蟹（举钳樱花蟹）、狮子（太阳花小狮）、处女（小花双辫团）、天秤（小天平丁香团）、天蝎（翘尾小蝎团）、射手（小弓箭蓝团）、摩羯（羊角鱼尾团）、水瓶（啵啵水瓶团）、双鱼（双鱼豆豆团）**：
+
+- **多部位骨骼分离微动 + 实时眼神跟随**：羊角、蟹钳、鬃毛、小天平、蝎尾、弓箭、双鱼尾等独立微动，眼睛会柔和跟随鼠标与交互状态变化。
+- **专属星友创建工坊**：内置 `待机 / 开心 / 思考 / 睡眠` 4 态实时预览、**13 种自定义软陶涂装**、一键「随机抽盒」、自由绑定驱动模型与灵魂人设，并提供收件箱助手、行程规划师、个人整理师、购物侦察员等灵感模板。
+
+<p align="center">
+  <img src="docs/images/desktop/zodiac-gallery.png" alt="StarBot 十二星座 3D 软陶星友全家福图鉴：白羊至双鱼全部 12 款专属形象" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/images/desktop/create-agent-studio.png" alt="StarBot 新建星友工坊实拍：12 星座选择器、待机开心思考睡眠状态预览、13 色涂装、随机抽盒与灵感模板" width="100%" />
+</p>
+
+---
+
+### 3. MacBook 顶部刘海灵动岛 & 全屏无背景悬浮星友
+
+让 AI 伙伴真正融入你的桌面，而不是被埋在后台浏览器标签页里：
+
+- **顶部刘海灵动岛**：
+  - 空闲自动隐身，零干扰不遮挡任何应用；鼠标移近刘海即刻唤醒，实时联动**后台思考状态**、**语音录音计时**与**任务完成结果预览**；
+  - 支持展开时自动女声朗读、Force Touch 触觉反馈，支持 **MacBook 内置刘海** 与 **外接显示器悬浮岛** 双模式，宽度与高度百分比可自由滑杆微调。
+- **全屏无背景悬浮星友**：
+  - 3D 星座软陶角色可全屏自由拖拽至顶部菜单栏，贴近屏幕左右边缘自动半隐藏贴靠；
+  - 鼠标靠近展开 **4 颗零遮挡圆弧功能键**（上下文用量监控、按「本机模型 / API 模型」两级切换模型、语音快聊、展开或切换星友）；
+  - 思考开始时在角色正上方居中弹出轻提示并在几秒后优雅收起，任务完成自动切换开心庆祝动画并提示已发送至对话；
+  - 右键呼出快捷菜单支持 **`70%–140%` 实时大小缩放** 与一键隐藏，支持连按两下 `⌥ Option` 或自定义组合键随时召唤。
+
+<p align="center">
+  <img src="docs/images/desktop/dynamic-island.png" alt="StarBot MacBook 顶部刘海灵动岛多态联动与内置/外接显示器双预览设置实拍" width="100%" />
+</p>
 
 <p align="center">
   <img src="docs/images/desktop/floating-companion.png" alt="全屏无背景悬浮星友实拍：圆弧功能键两级模型切换与右键比例缩放快捷菜单" width="100%" />
 </p>
 
-### 2. 叮嘱日程（月历视图）& 算力与消耗看板
+---
 
-- **叮嘱日程**：按标准月历网格直观管理每位星友的定时叮嘱与周期例程，点按日期格即可快速新建定时任务。
+### 4. 多星友群聊协作（创建群聊 & 频道分工）
+
+一个人忙不过来时，直接把不同模型驱动的星座星友拉进同一个群聊组成「专属智囊团」：
+
+- **一键拉群与组合徽章**：新建群聊时自由搜索并勾选多位星友（如 GPT + Grok + Gemini + WorkBuddy），自动生成多位软陶拼接的专属群头像。
+- **专业群聊协作设定**：支持设置**群定位**、**群聊默契与分工**、指定群内**协同浏览器**供全体成员共用、开启**「仅在本群内隔离记忆」**防止跨项目串台，并独立配置**群聊共享记忆**、**群聊定时叮嘱**与**关联工作目录**。
+
+<p align="center">
+  <img src="docs/images/desktop/group-chat.png" alt="StarBot 新建群聊弹窗与群聊设定实拍：勾选多位星座星友入群、群定位、分工默契、协同浏览器与记忆隔离" width="100%" />
+</p>
+
+---
+
+### 5. 长期记忆系统 & 工作流自动沉淀
+
+星友不只是「聊完即忘」的会话框，而是越用越懂你的长期搭档：
+
+- **自动提炼与容量守护**：对话中自动识别你的偏好、常用工具与项目进展，消息下方实时弹出「记忆：已保存 N 条」提示；单星友支持 `256` 条记忆容量，满额后后台自动合并同类旧记忆、清理过时信息，而**手动添加或设为「常驻」的记忆永久受保护**。
+- **5 维专属记忆分类管理**：在右侧「专属记忆」面板按 `全部 / 个人画像 / 偏好习惯 / 正在推进 / 经验归档` 快速检索，随时新增、常驻、编辑或删除。
+- **经验与技能自动沉淀**：星友在排错或执行中总结出的固定流程可自动保存为可复用技能；使用内置浏览器协作时仅记住常用页面与按钮入口，**绝不保存输入的文字或密码**。
+
+<p align="center">
+  <img src="docs/images/desktop/memory-vault.png" alt="StarBot 长期记忆全局引擎设置与对话实时记忆保存实拍" width="100%" />
+</p>
+
+---
+
+### 6. 「我的」个人数据面板 & 手机端端到端加密直连
+
+- **「我的」个人资料与年度热力图**：完整记录你过去一年的 Token 消耗、最活跃日、消息总量与连续互动天数，配有 **GitHub 风格年度活跃热力图**、**最常用模型与服务商洞察**、**最活跃星友排行榜**，支持一键生成分享卡片。
+- **手机端无缝直连（StarBot Mobile · iOS）**：在桌面端「手机连接」页点击添加手机或生成**永久链接**，iPhone 扫码（`starbot://`）即可通过端到端加密 WebRTC 直连你的本机电脑；支持电脑锁屏唤醒自动恢复信令主机、手机端断连重连上限保护、五槽位液态玻璃胶囊底栏、单手拖动语音圆球与同步群聊。详情见 [StarBot Mobile 文档](apps/mobile/README.md)。
+
+<p align="center">
+  <img src="docs/images/desktop/profile-and-mobile.png" alt="StarBot 个人资料年度活跃热力图与 iPhone 手机端直连管理实拍" width="100%" />
+</p>
+
+---
+
+### 7. 外观实时预览 · 可爱合成音效 · 开机星环动画与自然女声朗读
+
+我们在每一个看得见、听得见的交互小细节上都下了功夫：
+
+- **外观所见即所得实时预览**：支持浅色 / 深色 / 跟随系统、透明毛玻璃窗口、自定义 `App 图标颜色`（同步 Dock / 任务栏 / 灵动岛）、聊天气泡主题色与样式（纯色 / 柔光 / 经典）、聊天画布底色，以及让星友生成并一键应用的自定义图片 / GIF / 视频窗口背景。
+- **原声合成可爱音效引擎**：内置「星铃叮咚」任务完成音效与「软糖啵啵 / 气泡 / 机械 / 轻按 / 经典」操作音效主题，覆盖点击、开关、弹窗、发送等 30+ 场景；**12 个星座拥有各自专属声学音色（不同音高与谐波）**，连戳摸摸头还会触发欢快笑声与开心抖动反馈。
+- **自然真人感女声朗读 & 100 语种听写**：朗读按钮直接外露在消息下方 Emoji 图标右侧，结合后台预取显著降低首字延迟，去掉生硬人机感；支持 Whisper 100 语种语音转文字与语速调节。
+- **开机十二星座星环启动动画**：启动时播放十二星座软陶环绕入场动画，并支持在设置中按「每次启动 / 定期 / 关闭」自由切换。
+
+<p align="center">
+  <img src="docs/images/desktop/appearance-and-audio.png" alt="StarBot 外观实时预览、星铃叮咚与软糖啵啵音效、Whisper 听写与自然女声朗读、十二星座星环开机动画实拍" width="100%" />
+</p>
+
+---
+
+### 8. 叮嘱日程（月历视图）· 算力消耗看板 · 星友市集（MCP 生态）
+
+- **叮嘱日程（月历视图）**：按标准月历网格直观管理每位星友的定时叮嘱与周期例程，点按日期格即可快速新建定时任务。
 - **算力与消耗看板**：支持按「全部星友总览」或单个星友、按 `近 7 天 / 近 30 天 / 近 90 天 / 近 1 年` 统计总 Token 消耗、预估模型开销、对话轮次、上下文缓存命中率及各模型调用占比明细。
+- **星友市集与生态连接**：支持自定义 MCP 服务接入，内置**飞书、即梦 AI、WPS 金山文档、钉钉、企业微信、腾讯文档、可灵 AI、美图设计室、小红书创作服务、百度网盘**等国内常用工具与海外生态一键连接。
 
 <p align="center">
   <img src="docs/images/desktop/schedule-and-usage.png" alt="叮嘱日程月历视图与算力消耗看板实拍" width="100%" />
-</p>
-
-### 3. 外观实时预览 · 模型中心 · 星友市集
-
-- **外观与实时预览**：支持浅色/深色/跟随系统主题、透明毛玻璃窗口、`App 图标颜色`、聊天气泡主题色与气泡样式（纯色 / 柔光 / 经典）、聊天画布底色及自定义窗口背景，并在设置页内实时预览切换效果。
-- **本地与 API 模型中心**：一键扫描并接入本机已安装或已订阅的 CLI Agent（ChatGPT、Grok、Claude、Gemini、WorkBuddy、OpenCode、OpenClaw、Pi、Hermes 等），同时支持配置 OpenAI / Anthropic 兼容第三方 API Key。
-- **星友市集与生态连接**：支持自定义 MCP 服务接入，内置飞书、即梦 AI、WPS 金山文档、钉钉、企业微信、腾讯文档、可灵 AI、美图设计室、小红书创作服务、百度网盘等常用工具一键连接。
-
-<p align="center">
-  <img src="docs/images/desktop/appearance-and-models.png" alt="外观实时预览设置与本地模型中心实拍" width="100%" />
 </p>
 
 <p align="center">
   <img src="docs/images/desktop/marketplace.png" alt="星友市集与自定义 MCP 生态连接实拍" width="100%" />
 </p>
 
-## StarBot Mobile（星友手机端 · iOS）
-
-StarBot Mobile 是与桌面端配套的 iOS 客户端，通过 `starbot://` 局域网/远程加密 WebRTC 直连你的电脑桌面端（桌面端唤醒解锁自动恢复信令主机，手机端重连达上限自动停止循环并提示），支持底部五槽位胶囊快捷操作、单手按住语音滑选星友、任务日程月历、个人记忆库、全屏算力账单与群聊协作。详情见 [StarBot Mobile 文档](apps/mobile/README.md)。
+---
 
 > [!WARNING]
 > Agents run with `danger-full-access` and `approvalPolicy: never`. They can read and modify files,
@@ -65,23 +150,23 @@ StarBot Mobile 是与桌面端配套的 iOS 客户端，通过 `starbot://` 局�
 
 ## What works
 
-- Prompt-driven agent creation and editing on desktop and mobile, with editable instructions, avatar, and section review before saving.
-- Persistent agents backed by independent Codex, Claude, Grok, OpenCode, Gemini, Cursor, Cline, Kimi, Devin, GitHub Copilot, Mistral, or Hermes sessions and local workspaces.
-- Custom OpenAI-compatible endpoints and custom ACP agents, with detection of local model servers (Ollama, LM Studio) and installed agents.
+- Prompt-driven agent creation and editing on desktop and mobile, with 12 articulated 3D zodiac mascots, editable instructions, custom colors, and templates.
+- Persistent agents backed by independent **Codex (GPT), Claude, Grok, Gemini, WorkBuddy, Pi, Muse, Kimi, OpenClaw, Hermes, Cursor, Cline, Devin, or Mistral** sessions and local workspaces.
+- 14+ built-in third-party API presets (OpenRouter, DeepSeek, Qwen, GLM, MiniMax, MiMo, Step, etc.), custom OpenAI/Anthropic-compatible endpoints, custom ACP agents, and local model servers (Ollama, LM Studio).
+- Per-agent long-term memory vault with automatic extraction, 256-item auto-merge/cleanup, pinned protection, and automatic workflow-to-skill learning.
 - Per-agent context monitoring with automatic compaction before long threads exhaust the model window.
 - FIFO message queues with pause, resume, cancellation, and crash-safe persistence.
-- Agent-to-agent messages, replies, reactions, images, and managed file transfers.
-- Shared desktop channel chats with one task owner, explicit delegation, shared history, and Stop, Resume, Reassign, Archive, and Restore controls.
-- A persistent embedded browser that agents can open, inspect, and control.
-- Optional Computer Use on macOS, Windows and Linux through the `cua-driver` binary in the release, which StarBot starts as its own child process and gives to every provider.
-- Per-agent model, reasoning, profile, notification, browser, and panel state.
-- Local data and privacy-safe diagnostics exports from the account menu.
+- Agent-to-agent messages, replies, reactions, images, natural female neural TTS read-aloud, and managed file transfers.
+- Shared desktop & mobile group chats with custom group avatars, role delegation, shared embedded browser, isolated group memory, group schedules, and Stop/Resume/Reassign/Archive controls.
+- MacBook Dynamic Island & external display island integration, plus frameless full-screen floating companion with orbital quick actions and right-click scale/hide menu.
+- A persistent embedded browser that agents can open, inspect, and control, plus optional Computer Use on macOS, Windows and Linux through `cua-driver`.
+- End-to-end encrypted WebRTC direct sync between desktop and iOS mobile app (`starbot://` QR pairing & permanent links).
 - Optional StarBot accounts through one-time email codes. The account API runs on Cloudflare Workers and D1.
 
 StarBot is local-first, not offline-only. Codex connects to OpenAI, Claude connects to Anthropic,
-Grok connects to xAI, Gemini connects to Google, Cursor connects to Cursor, Cline connects to Cline,
-Kimi connects to Moonshot AI, Devin connects to Cognition, GitHub Copilot connects to GitHub, Mistral connects to Mistral AI, Hermes connects to Nous Portal and to the providers you set up in Hermes,
-visited pages use the network, and installed plugins may connect to their own services.
+Grok connects to xAI, Gemini connects to Google, WorkBuddy connects to your WorkBuddy account, Cursor connects to Cursor, Cline connects to Cline,
+Kimi connects to Moonshot AI, Devin connects to Cognition, Mistral connects to Mistral AI, Hermes connects to Nous Portal and to the providers you set up in Hermes,
+visited pages use the network, and installed plugins/MCP servers may connect to their own services.
 
 ## Install
 
