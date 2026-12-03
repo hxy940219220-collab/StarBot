@@ -57,9 +57,6 @@
 .starbot-companion-stage.is-screen-stage > .starbot-companion-anchor {
   position: absolute;
   transform: translate(-50%, -50%);
-  transition:
-    left 240ms cubic-bezier(0.34, 1.4, 0.64, 1),
-    top 240ms cubic-bezier(0.34, 1.4, 0.64, 1);
 }
 
 .starbot-companion-stage.is-screen-stage.is-dragging > .starbot-companion-anchor {

@@ -96,7 +96,14 @@ export class AgentDockWindowController {
   readonly #sends = new Map<string, Deferred.Deferred<void, AgentDockFailed>>();
   readonly #reconciliation = Semaphore.makeUnsafe(1);
   #offsets = new Map<number, CompanionStoredPosition>();
-  #drag: { rendererId: number; pointerX: number; pointerY: number; centerX: number; centerY: number } | null = null;
+  #drag: {
+    rendererId: number;
+    pointerX: number;
+    pointerY: number;
+    centerX: number;
+    centerY: number;
+    lastMoveAt: number;
+  } | null = null;
   readonly #followedWindows = new WeakSet<BrowserWindow>();
   #reopens: number[] = [];
   #registeredShortcut: string | null = null;
@@ -136,12 +143,12 @@ export class AgentDockWindowController {
       const dragged = this.#draggedDisplayId();
       const dragOffset = dragged === null ? undefined : this.#offsets.get(dragged);
       this.#offsets = new Map(
-        (presentation?.offsets ?? []).map(({ displayId, offset, xOffset, dockedEdge }) => [
+        (presentation?.offsets ?? []).map(({ displayId, offset, xOffset }) => [
           displayId,
           {
             xOffset: xOffset ?? DEFAULT_COMPANION_X_OFFSET,
             offset,
-            dockedEdge: dockedEdge ?? null,
+            dockedEdge: null,
           },
         ]),
       );
@@ -274,7 +281,15 @@ export class AgentDockWindowController {
   }
 
   #pollOrbHoverGate(): void {
-    if (this.#destroyed || this.#drag !== null) return;
+    if (this.#destroyed) return;
+    if (this.#drag !== null) {
+      // Safety net: if a renderer drag ever missed its "end" event, release it automatically.
+      if (Date.now() - this.#drag.lastMoveAt > 2_500) {
+        this.#drag = null;
+      } else {
+        return;
+      }
+    }
     const cursor = this.#options.screen.getCursorScreenPoint();
     const radius = companionBotRadius(this.#presentation?.sizePercent);
     const live = this.#liveWindows();
@@ -303,6 +318,7 @@ export class AgentDockWindowController {
     const cursor = this.#options.screen.getCursorScreenPoint();
     if (phase === "start") {
       const start = this.#displayOf(entry);
+      const now = Date.now();
       if (start) {
         const current = this.#placementFor(start);
         this.#drag = {
@@ -311,6 +327,7 @@ export class AgentDockWindowController {
           pointerY: cursor.y,
           centerX: current.centerX,
           centerY: current.centerY,
+          lastMoveAt: now,
         };
       } else {
         const rect = entry.window.getBounds();
@@ -320,39 +337,33 @@ export class AgentDockWindowController {
           pointerY: cursor.y,
           centerX: rect.x + rect.width / 2,
           centerY: rect.y + rect.height / 2,
+          lastMoveAt: now,
         };
       }
       return;
     }
     const drag = this.#drag;
     if (drag?.rendererId !== rendererId) return;
+    drag.lastMoveAt = Date.now();
     const display = this.#displayOf(entry);
     if (display) {
       const area = companionScreenArea(display);
       const radius = companionBotRadius(this.#presentation?.sizePercent);
-      const minX = area.x + radius;
-      const maxX = Math.max(minX, area.x + area.width - radius);
-      const minY = area.y + radius;
-      const maxY = Math.max(minY, area.y + area.height - radius);
+      const edgeMargin = 8;
+      const minX = area.x + radius + edgeMargin;
+      const maxX = Math.max(minX, area.x + area.width - radius - edgeMargin);
+      const minY = area.y + radius + edgeMargin;
+      const maxY = Math.max(minY, area.y + area.height - radius - edgeMargin);
       const rawCx = drag.centerX + cursor.x - drag.pointerX;
       const rawCy = drag.centerY + cursor.y - drag.pointerY;
 
-      const snapThreshold = Math.max(16, Math.round(radius * 0.55));
-      const edgeCandidates: Array<{ edge: AgentDockSnapEdge; dist: number }> = [
-        { edge: "left", dist: rawCx - area.x },
-        { edge: "right", dist: area.x + area.width - rawCx },
-        { edge: "top", dist: rawCy - area.y },
-        { edge: "bottom", dist: area.y + area.height - rawCy },
-      ];
-      edgeCandidates.sort((a, b) => a.dist - b.dist);
-      const nearest = edgeCandidates[0];
-      const dockedEdge: AgentDockSnapEdge | null = nearest && nearest.dist <= snapThreshold ? nearest.edge : null;
-
+      // Always keep the mascot 100% inside the safe desktop workArea (never buried under the macOS Dock
+      // or snapped half-off-screen where hover-peek could push it away from the mouse).
       const nextCx = Math.min(maxX, Math.max(minX, rawCx));
       const nextCy = Math.min(maxY, Math.max(minY, rawCy));
       const xOffset = maxX > minX ? (nextCx - minX) / (maxX - minX) : DEFAULT_COMPANION_X_OFFSET;
       const offset = maxY > minY ? (nextCy - minY) / (maxY - minY) : DEFAULT_COMPANION_Y_OFFSET;
-      this.#offsets.set(entry.displayId, { xOffset, offset, dockedEdge });
+      this.#offsets.set(entry.displayId, { xOffset, offset, dockedEdge: null });
 
       const placement = this.#placementFor(display);
       if (!isDeepStrictEqual(entry.window.getBounds(), placement.bounds)) {
@@ -717,17 +728,13 @@ function companionBotRadius(sizePercent: number | undefined): number {
 }
 
 function companionScreenArea(display: Pick<Display, "bounds" | "workArea">): Rectangle {
-  const full = display.bounds;
   const work = display.workArea;
-  // On macOS, floating panels cannot be positioned above the menu bar (workArea.y),
-  // while left, right, and bottom physical screen edges are 100% reachable for half-hidden docking.
-  const top = Math.max(full.y, work.y);
-  const bottom = full.y + full.height;
+  // Strictly respect workArea so the floating companion never sinks behind the macOS Dock or menu bar.
   return {
-    x: full.x,
-    y: top,
-    width: full.width,
-    height: Math.max(120, bottom - top),
+    x: work.x,
+    y: work.y,
+    width: Math.max(120, work.width),
+    height: Math.max(120, work.height),
   };
 }
 
@@ -741,19 +748,15 @@ function companionWindowPlacement(
   const width = Math.min(area.width, Math.round(AGENT_DOCK_WINDOW_SIZE.width * Math.max(1, zoom)));
   const height = Math.min(area.height, Math.round(AGENT_DOCK_WINDOW_SIZE.height * Math.max(1, zoom)));
   const radius = companionBotRadius(sizePercent);
+  const edgeMargin = 8;
 
-  const minX = area.x + radius;
-  const maxX = Math.max(minX, area.x + area.width - radius);
-  const minY = area.y + radius;
-  const maxY = Math.max(minY, area.y + area.height - radius);
+  const minX = area.x + radius + edgeMargin;
+  const maxX = Math.max(minX, area.x + area.width - radius - edgeMargin);
+  const minY = area.y + radius + edgeMargin;
+  const maxY = Math.max(minY, area.y + area.height - radius - edgeMargin);
 
-  let cx = minX + (maxX - minX) * Math.min(1, Math.max(0, pos.xOffset));
-  let cy = minY + (maxY - minY) * Math.min(1, Math.max(0, pos.offset));
-
-  if (pos.dockedEdge === "left") cx = area.x;
-  else if (pos.dockedEdge === "right") cx = area.x + area.width;
-  else if (pos.dockedEdge === "top") cy = area.y;
-  else if (pos.dockedEdge === "bottom") cy = area.y + area.height;
+  const cx = minX + (maxX - minX) * Math.min(1, Math.max(0, pos.xOffset));
+  const cy = minY + (maxY - minY) * Math.min(1, Math.max(0, pos.offset));
 
   const maxWinX = Math.max(area.x, area.x + area.width - width);
   const maxWinY = Math.max(area.y, area.y + area.height - height);
@@ -766,7 +769,7 @@ function companionWindowPlacement(
     centerY: Math.round(cy),
     anchorX: Math.round(cx - wx),
     anchorY: Math.round(cy - wy),
-    dockedEdge: pos.dockedEdge,
+    dockedEdge: null,
   };
 }
 

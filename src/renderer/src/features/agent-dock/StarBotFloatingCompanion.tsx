@@ -529,19 +529,10 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
   const rawAnchorX = createMemo(() => props.anchorX ?? Math.round(stageW() / 2));
   const rawAnchorY = createMemo(() => props.anchorY ?? Math.round(stageH() / 2));
 
-  const effectiveAnchor = createMemo(() => {
-    const rx = rawAnchorX();
-    const ry = rawAnchorY();
-    const docked = currentDockedEdge();
-    // Never shove a free-floating mascot away from the cursor on hover.
-    // Only peek out along the single docked axis when intentionally half-hidden on a screen edge.
-    if (!isInteracting() || docked === null) return { x: rx, y: ry };
-    const r = botRadius();
-    if (docked === "left") return { x: Math.max(r, rx), y: ry };
-    if (docked === "right") return { x: Math.min(stageW() - r, rx), y: ry };
-    if (docked === "top") return { x: rx, y: Math.max(r, ry) };
-    return { x: rx, y: Math.min(stageH() - r, ry) };
-  });
+  const effectiveAnchor = createMemo(() => ({
+    x: rawAnchorX(),
+    y: rawAnchorY(),
+  }));
 
   const cardShiftY = createMemo(() => {
     if (props.inWindow) return 0;
@@ -657,8 +648,38 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     }, 240);
   }
 
+  let dragCleanupListeners: (() => void) | null = null;
+  let dragCaptureTarget: HTMLElement | null = null;
+
+  function abortActiveDrag(notifyEnd: boolean): void {
+    const wasMoved = dragMoved;
+    const prevId = dragPointerId;
+    dragPointerId = null;
+    dragMoved = false;
+    setDraggingNow(false);
+    dragCleanupListeners?.();
+    dragCleanupListeners = null;
+    if (dragCaptureTarget && prevId !== null) {
+      try {
+        if (dragCaptureTarget.hasPointerCapture(prevId)) {
+          dragCaptureTarget.releasePointerCapture(prevId);
+        }
+      } catch {}
+    }
+    dragCaptureTarget = null;
+    if (notifyEnd && wasMoved) {
+      props.onDrag?.("end");
+    }
+  }
+
+  onCleanup(() => {
+    abortActiveDrag(false);
+  });
+
   function handleOrbPointerDown(e: PointerEvent): void {
     if (e.button !== 0) return;
+    // Clear any stale drag state before starting a fresh press.
+    abortActiveDrag(true);
     dragPointerId = e.pointerId;
     dragStartX = e.screenX;
     dragStartY = e.screenY;
@@ -668,11 +689,34 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     dragMoved = false;
     winStartRight = windowPos().x;
     winStartBottom = windowPos().y;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const el = e.currentTarget as HTMLElement;
+    dragCaptureTarget = el;
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {}
+    const onGlobalRelease = (ev: Event) => {
+      if (ev instanceof PointerEvent && dragPointerId !== null && ev.pointerId !== dragPointerId) return;
+      abortActiveDrag(true);
+    };
+    window.addEventListener("pointerup", onGlobalRelease, true);
+    window.addEventListener("pointercancel", onGlobalRelease, true);
+    window.addEventListener("blur", onGlobalRelease);
+    dragCleanupListeners = () => {
+      window.removeEventListener("pointerup", onGlobalRelease, true);
+      window.removeEventListener("pointercancel", onGlobalRelease, true);
+      window.removeEventListener("blur", onGlobalRelease);
+    };
   }
 
   function handleOrbPointerMove(e: PointerEvent): void {
     if (dragPointerId !== e.pointerId) return;
+    // CRITICAL: If the left mouse button is NOT physically held down, immediately terminate the drag.
+    // On macOS non-activating floating panels, pointerup can be dropped by OS transitions; without this guard,
+    // hovering with buttons === 0 would treat pointermove as an active drag and push the mascot away from the cursor!
+    if ((e.buttons & 1) === 0) {
+      abortActiveDrag(true);
+      return;
+    }
     const dx = e.screenX - dragStartX;
     const dy = e.screenY - dragStartY;
     if (!dragMoved && Math.hypot(dx, dy) > 5) {
@@ -707,50 +751,33 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
       const r = botRadius();
       const rawRight = winStartRight - dx;
       const rawBottom = winStartBottom - dy;
-      const snap = Math.max(16, Math.round(r * 0.55));
-      const distRight = rawRight + r;
-      const distLeft = vw - (rawRight + r);
-      const distBottom = rawBottom + r;
-      const distTop = vh - (rawBottom + r);
-      const candidates: Array<{ edge: AgentDockSnapEdge; dist: number }> = [
-        { edge: "right", dist: distRight },
-        { edge: "left", dist: distLeft },
-        { edge: "bottom", dist: distBottom },
-        { edge: "top", dist: distTop },
-      ];
-      candidates.sort((a, b) => a.dist - b.dist);
-      const nearest = candidates[0];
-      const nextEdge = nearest && nearest.dist <= snap ? nearest.edge : null;
-      setInWindowDockedEdge(nextEdge);
-      let nextRight = Math.min(Math.max(0, vw - r * 2), Math.max(0, rawRight));
-      let nextBottom = Math.min(Math.max(0, vh - r * 2), Math.max(0, rawBottom));
-      if (nextEdge === "right") nextRight = -r;
-      else if (nextEdge === "left") nextRight = vw - r;
-      else if (nextEdge === "bottom") nextBottom = -r;
-      else if (nextEdge === "top") nextBottom = vh - r;
+      setInWindowDockedEdge(null);
+      const nextRight = Math.min(Math.max(0, vw - r * 2), Math.max(0, rawRight));
+      const nextBottom = Math.min(Math.max(0, vh - r * 2), Math.max(0, rawBottom));
       setWindowPos({ x: nextRight, y: nextBottom });
     } else {
       props.onDrag?.("move");
     }
   }
 
+  function handleOrbPointerCancel(e: PointerEvent): void {
+    if (dragPointerId !== e.pointerId) return;
+    abortActiveDrag(true);
+  }
+
+  function handleOrbLostPointerCapture(e: PointerEvent): void {
+    if (dragPointerId !== e.pointerId) return;
+    abortActiveDrag(true);
+  }
+
   function handleOrbPointerUp(e: PointerEvent): void {
     if (dragPointerId !== e.pointerId) return;
-    dragPointerId = null;
-    try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    } catch {}
-    if (dragMoved) {
-      dragMoved = false;
-      setDraggingNow(false);
-      if (currentDockedEdge() !== null) {
-        setHovered(false);
-        setSuppressHoverUntilLeave(true);
-      }
+    const wasMoved = dragMoved;
+    abortActiveDrag(false);
+    if (wasMoved) {
       props.onDrag?.("end");
       return;
     }
-    setDraggingNow(false);
     setSuppressHoverUntilLeave(false);
     // Single tap on the floating bot: if reply bubble is open, open chat; otherwise toggle arc/chat
     const bot = currentBot();
@@ -1818,10 +1845,14 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
               {/* Single Floating Bot Avatar Character */}
               <div
                 data-companion-hit="true"
+                draggable={false}
                 class={`starbot-companion-orb${isRecording() ? " is-recording" : ""}${isThinking() ? " is-thinking" : ""}${!isThinking() && celebratePhase() !== null ? " is-completed" : ""}${fileDragOver() ? " is-drop-target" : ""}`}
+                onDragStart={(e) => e.preventDefault()}
                 onPointerDown={handleOrbPointerDown}
                 onPointerMove={handleOrbPointerMove}
                 onPointerUp={handleOrbPointerUp}
+                onPointerCancel={handleOrbPointerCancel}
+                onLostPointerCapture={handleOrbLostPointerCapture}
                 onDragEnter={handleFileDragEnter}
                 onDragOver={handleFileDragOver}
                 onDragLeave={handleFileDragLeave}
