@@ -285,7 +285,14 @@ export type AgentDockAction =
   | { type: "add"; serverId: string; seat: AgentDockSeatRef }
   | { type: "remove"; serverId: string; seat: AgentDockSeatRef }
   | { type: "move"; serverId: string; seat: AgentDockSeatRef; before: AgentDockSeatRef | null }
-  | { type: "send"; serverId: string; seat: AgentDockSeatRef; text: string; clientMessageId: string }
+  | {
+      type: "send";
+      serverId: string;
+      seat: AgentDockSeatRef;
+      text: string;
+      attachmentDraftIds?: string[] | undefined;
+      clientMessageId: string;
+    }
   | { type: "open-agent"; serverId: string; agentId: string }
   | { type: "open-browser-takeover"; serverId: string; agentId: string; tabId: string }
   | { type: "open-channel"; serverId: string; channelId: string }
@@ -444,13 +451,19 @@ export function isAgentDockAction(value: unknown): value is AgentDockAction {
       );
     case "usage-limit-wait":
       return isIdentifier(value.agentId);
-    case "send":
+    case "send": {
+      const attachmentsValid =
+        value.attachmentDraftIds === undefined ||
+        isList(value.attachmentDraftIds, INPUT_LIMITS.attachments, isIdentifier);
+      const hasAttachments = Array.isArray(value.attachmentDraftIds) && value.attachmentDraftIds.length > 0;
       return (
         isSeatRef(value.seat) &&
         isBoundedString(value.text, INPUT_LIMITS.messageText) &&
-        value.text.trim().length > 0 &&
+        attachmentsValid &&
+        (value.text.trim().length > 0 || hasAttachments) &&
         isIdentifier(value.clientMessageId)
       );
+    }
     default:
       return false;
   }

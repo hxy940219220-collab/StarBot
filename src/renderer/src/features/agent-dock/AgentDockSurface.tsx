@@ -2,6 +2,7 @@ import type {
   AgentDockAction,
   AgentDockOffset,
   AgentDockPresentation,
+  AttachmentDataInput,
   StarBotCompanionInfo,
 } from "@starbot/contracts/ipc";
 import { createEffect, createMemo, createSignal, onSettled, Show } from "solid-js";
@@ -20,6 +21,7 @@ export function AgentDockSurface() {
   let received = false;
   let pointerIn = false;
   let dragging = false;
+  let fileDragOver = false;
   let panelOpen = false;
   let sentInteractive: boolean | null = null;
   let sentKeyboard: boolean | null = null;
@@ -53,10 +55,10 @@ export function AgentDockSurface() {
       .catch(() => undefined);
   }
 
-  function syncInteractive(): void {
-    const active = pointerIn || dragging;
+  function syncInteractive(forceKeyboardFocus = false): void {
+    const active = pointerIn || dragging || fileDragOver || panelOpen;
     const keyboard = panelOpen;
-    if (active === sentInteractive && keyboard === sentKeyboard) return;
+    if (!forceKeyboardFocus && active === sentInteractive && keyboard === sentKeyboard) return;
     sentInteractive = active;
     sentKeyboard = keyboard;
     void agentDockPort()
@@ -91,10 +93,17 @@ export function AgentDockSurface() {
       pointerIn = false;
       syncInteractive();
     };
+    const onPointerDownFocus = (event: PointerEvent) => {
+      const target = event.target;
+      if (panelOpen && target instanceof Element && target.closest(".starbot-companion-card")) {
+        syncInteractive(true);
+      }
+    };
     const observer = SHAPED_WINDOW ? new MutationObserver(() => syncShape()) : undefined;
     observer?.observe(document.body, { childList: true, subtree: true, attributes: true });
     document.addEventListener("mouseover", onPointer);
     document.addEventListener("mousemove", onPointer);
+    document.addEventListener("pointerdown", onPointerDownFocus, true);
     document.documentElement.addEventListener("mouseleave", onLeave);
     return () => {
       unsubscribe();
@@ -103,6 +112,7 @@ export function AgentDockSurface() {
       observer?.disconnect();
       document.removeEventListener("mouseover", onPointer);
       document.removeEventListener("mousemove", onPointer);
+      document.removeEventListener("pointerdown", onPointerDownFocus, true);
       document.documentElement.removeEventListener("mouseleave", onLeave);
     };
   });
@@ -172,6 +182,10 @@ export function AgentDockSurface() {
           closePanelNonce={closePanelNonce()}
           onPanelOpenChange={(open) => {
             panelOpen = open;
+            syncInteractive(open);
+          }}
+          onFileDragOverChange={(over) => {
+            fileDragOver = over;
             syncInteractive();
           }}
           voice={voice}
@@ -185,12 +199,21 @@ export function AgentDockSurface() {
           onSelectBot={(agentId) => {
             void perform({ type: "select-companion", serverId: server, agentId }).catch(() => undefined);
           }}
-          onSendVoiceText={async (agentId, text) => {
+          onImportDroppedFiles={(files: AttachmentDataInput[]) =>
+            agentDockPort().agent.importAttachmentData(files, server)
+          }
+          onDiscardAttachment={(attachmentId: string) =>
+            agentDockPort()
+              .agent.discardDraftAttachment(attachmentId, server)
+              .catch(() => undefined)
+          }
+          onSendVoiceText={async (agentId, text, attachmentDraftIds) => {
             await perform({
               type: "send",
               serverId: server,
               seat: { kind: "agent", id: agentId },
               text,
+              ...(attachmentDraftIds?.length ? { attachmentDraftIds } : {}),
               clientMessageId: crypto.randomUUID(),
             });
           }}

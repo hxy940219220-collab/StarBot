@@ -1,17 +1,25 @@
+import { ATTACHMENT_LIMITS, INPUT_LIMITS } from "@starbot/contracts/input-limits";
 import type {
   AgentDockDragPhase,
   AgentDockSnapEdge,
+  AttachmentDataInput,
+  DraftAttachment,
   StarBotCompanionInfo,
   StarBotCompanionModelChoice,
 } from "@starbot/contracts/ipc";
-import { Check, Mic, Sparkles, X } from "@starbot/ui";
+import { Check, FileText, Film, Mic, Send, Sparkles, X } from "@starbot/ui";
 import type { AgentDockVoice } from "@starbot/ui/features/agent-dock/AgentDock";
 import { AgentAvatar, type ZodiacCuteEmote } from "@starbot/ui/features/agents/AgentAvatar";
 import { playKawaiiCue } from "@starbot/ui/features/agents/starbot-kawaii-audio";
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import "./starbot-floating-companion.css";
 
-export type CompanionSubPanel = "bots" | "models" | "usage" | "context" | null;
+export type CompanionSubPanel = "bots" | "models" | "usage" | "context" | "drop-compose" | null;
+
+interface StagedDropItem {
+  draft: DraftAttachment;
+  thumbUrl: string | null;
+}
 
 export interface StarBotFloatingCompanionProps {
   bots: readonly StarBotCompanionInfo[];
@@ -27,9 +35,17 @@ export interface StarBotFloatingCompanionProps {
   inWindow?: boolean | undefined;
   closePanelNonce?: number | undefined;
   onPanelOpenChange?: ((open: boolean) => void) | undefined;
+  onFileDragOverChange?: ((over: boolean) => void) | undefined;
   voice: AgentDockVoice;
   onSelectBot: (agentId: string) => void;
-  onSendVoiceText: (agentId: string, text: string) => Promise<void>;
+  onImportDroppedFiles?: ((files: AttachmentDataInput[]) => Promise<DraftAttachment[]>) | undefined;
+  onDiscardAttachment?: ((attachmentId: string) => Promise<void>) | undefined;
+  onSendVoiceText: (
+    agentId: string,
+    text: string,
+    attachmentDraftIds?: string[],
+    stagedAttachments?: DraftAttachment[],
+  ) => Promise<void>;
   onSwitchModel: (agentId: string, provider: string, model: string) => void;
   onStarBotChat: (agentId: string) => void;
   onResizeSizePercent?: ((sizePercent: number) => void) | undefined;
@@ -45,6 +61,36 @@ export interface StarBotFloatingCompanionProps {
         agentId?: string | null;
       }) => void)
     | undefined;
+}
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${Math.round(bytes)} B`;
+}
+
+function fileCategoryOf(name: string, mimeType: string): "image" | "video" | "audio" | "doc" {
+  const mime = mimeType.toLowerCase();
+  const ext = name.toLowerCase().split(".").pop() ?? "";
+  if (mime.startsWith("image/") || ["png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "bmp", "avif"].includes(ext)) {
+    return "image";
+  }
+  if (mime.startsWith("video/") || ["mp4", "mov", "mkv", "webm", "avi", "m4v"].includes(ext)) {
+    return "video";
+  }
+  if (mime.startsWith("audio/") || ["mp3", "wav", "m4a", "aac", "ogg", "flac", "opus", "amr"].includes(ext)) {
+    return "audio";
+  }
+  return "doc";
+}
+
+function hasDraggedFiles(event: DragEvent): boolean {
+  const dt = event.dataTransfer;
+  if (!dt) return false;
+  if (dt.files && dt.files.length > 0) return true;
+  if (dt.items && [...dt.items].some((item) => item.kind === "file")) return true;
+  return [...(dt.types ?? [])].includes("Files");
 }
 
 function formatCompactTokens(n: number): string {
@@ -86,7 +132,17 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
   const [celebratePhase, setCelebratePhase] = createSignal<"burst" | "starry" | null>(null);
   const [thinkingPillVisible, setThinkingPillVisible] = createSignal(false);
   const [localSizePercent, setLocalSizePercent] = createSignal(Math.max(70, Math.min(140, props.sizePercent ?? 100)));
+  const [fileDragOver, setFileDragOver] = createSignal(false);
+  const [stagedDrops, setStagedDrops] = createSignal<StagedDropItem[]>([]);
+  const [dropTargetBotId, setDropTargetBotId] = createSignal<string | null>(null);
+  const [dropPromptText, setDropPromptText] = createSignal("");
+  const [dropStaging, setDropStaging] = createSignal(false);
+  const [dropSending, setDropSending] = createSignal(false);
+  const [dropError, setDropError] = createSignal<string | null>(null);
+  const [dropVoiceActive, setDropVoiceActive] = createSignal(false);
 
+  let fileDragDepth = 0;
+  let dropTextareaRef: HTMLTextAreaElement | undefined;
   let hoverLeaveTimer: ReturnType<typeof setTimeout> | undefined;
   let errorTimer: ReturnType<typeof setTimeout> | undefined;
   let dizzyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -116,6 +172,9 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     clearTimeout(celebrateEndTimer);
     clearTimeout(replyAutoDismissTimer);
     clearTimeout(thinkingPillTimer);
+    for (const item of stagedDrops()) {
+      if (item.thumbUrl) URL.revokeObjectURL(item.thumbUrl);
+    }
   });
 
   createEffect(
@@ -325,9 +384,11 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
   );
 
   const isInteracting = createMemo(
-    () => !draggingNow() && ((hovered() && !suppressHoverUntilLeave()) || activePanel() !== null || isRecording()),
+    () =>
+      !draggingNow() &&
+      ((hovered() && !suppressHoverUntilLeave()) || activePanel() !== null || isRecording() || fileDragOver()),
   );
-  const arcVisible = () => isInteracting();
+  const arcVisible = () => isInteracting() && !fileDragOver() && activePanel() !== "drop-compose";
   const isHalfHiddenResting = createMemo(() => currentDockedEdge() !== null && !isInteracting());
   const expandLeft = createMemo(() => {
     if (props.inWindow) {
@@ -347,17 +408,23 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
       props.onPanelOpenChange?.(open);
       if (!open) return;
       const onPointerDown = (event: PointerEvent) => {
+        if (activePanel() === "drop-compose") return;
         const target = event.target;
         if (target instanceof Element && target.closest(".starbot-companion-card, .starbot-arc-btn")) return;
         if (event.button === 2 && target instanceof Element && target.closest(".starbot-companion-orb")) return;
         setActivePanel(null);
       };
       const onWindowBlur = () => {
+        // Keep drop-compose open if user clicks Finder to drag additional files in!
+        if (activePanel() === "drop-compose") return;
         setActivePanel(null);
         setHovered(false);
       };
       const onKeyDown = (event: KeyboardEvent) => {
-        if (event.key === "Escape") setActivePanel(null);
+        if (event.key === "Escape") {
+          if (activePanel() === "drop-compose") void cancelDropCompose();
+          else setActivePanel(null);
+        }
       };
       document.addEventListener("pointerdown", onPointerDown, true);
       window.addEventListener("blur", onWindowBlur);
@@ -374,6 +441,9 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     () => props.closePanelNonce ?? 0,
     (nonce, prev) => {
       if (prev !== undefined && nonce !== prev) {
+        if (activePanel() === "drop-compose" && (stagedDrops().length > 0 || dropStaging() || dropVoiceActive())) {
+          return;
+        }
         setActivePanel(null);
         setHovered(false);
       }
@@ -477,8 +547,9 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     if (props.inWindow) return 0;
     const y = effectiveAnchor().y;
     const h = stageH();
-    const minCardCenter = 166;
-    const maxCardCenter = Math.max(minCardCenter, h - 166);
+    const halfCard = activePanel() === "drop-compose" ? 212 : 166;
+    const minCardCenter = halfCard;
+    const maxCardCenter = Math.max(minCardCenter, h - halfCard);
     if (y < minCardCenter) return Math.round(minCardCenter - y);
     if (y > maxCardCenter) return Math.round(maxCardCenter - y);
     return 0;
@@ -684,6 +755,10 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     // Single tap on the floating bot: if reply bubble is open, open chat; otherwise toggle arc/chat
     const bot = currentBot();
     if (!bot) return;
+    if (activePanel() === "drop-compose") {
+      dropTextareaRef?.focus();
+      return;
+    }
     if (activePanel() !== null) {
       void playKawaiiCue("drawer-close", { subtle: true });
       setActivePanel(null);
@@ -691,6 +766,233 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
       const opening = !hovered();
       setHovered(opening);
       void playKawaiiCue(opening ? "orbital-bloom" : "drawer-close", { subtle: true });
+    }
+  }
+
+  const dropTargetBot = createMemo<StarBotCompanionInfo | null>(() => {
+    const id = dropTargetBotId();
+    return props.bots.find((b) => b.agent.id === id) ?? currentBot();
+  });
+
+  function clearStagedDropsLocal(discardServerDrafts: boolean): void {
+    const items = stagedDrops();
+    for (const item of items) {
+      if (item.thumbUrl) URL.revokeObjectURL(item.thumbUrl);
+      if (discardServerDrafts) void props.onDiscardAttachment?.(item.draft.id);
+    }
+    setStagedDrops([]);
+  }
+
+  async function cancelDropCompose(): Promise<void> {
+    if (dropVoiceActive() && props.voice.phase !== "idle") {
+      props.voice.onCancel();
+    }
+    setDropVoiceActive(false);
+    clearStagedDropsLocal(true);
+    setDropPromptText("");
+    setDropError(null);
+    setDropStaging(false);
+    setDropSending(false);
+    setActivePanel(null);
+    void playKawaiiCue("drawer-close", { subtle: true });
+  }
+
+  function removeStagedDrop(attachmentId: string): void {
+    const target = stagedDrops().find((item) => item.draft.id === attachmentId);
+    if (target?.thumbUrl) URL.revokeObjectURL(target.thumbUrl);
+    setStagedDrops((prev) => prev.filter((item) => item.draft.id !== attachmentId));
+    void props.onDiscardAttachment?.(attachmentId);
+    void playKawaiiCue("tap", { subtle: true });
+  }
+
+  function handleFileDragEnter(event: DragEvent): void {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    fileDragDepth += 1;
+    if (!fileDragOver()) {
+      setFileDragOver(true);
+      props.onFileDragOverChange?.(true);
+    }
+  }
+
+  function handleFileDragOver(event: DragEvent): void {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    if (!fileDragOver()) {
+      setFileDragOver(true);
+      props.onFileDragOverChange?.(true);
+    }
+  }
+
+  function handleFileDragLeave(event: DragEvent): void {
+    if (!fileDragOver()) return;
+    event.stopPropagation();
+    fileDragDepth = Math.max(0, fileDragDepth - 1);
+    if (fileDragDepth === 0 || event.relatedTarget === null) {
+      fileDragDepth = 0;
+      setFileDragOver(false);
+      props.onFileDragOverChange?.(false);
+    }
+  }
+
+  async function handleFilesDropped(event: DragEvent): Promise<void> {
+    event.preventDefault();
+    event.stopPropagation();
+    fileDragDepth = 0;
+    setFileDragOver(false);
+    props.onFileDragOverChange?.(false);
+
+    const bot = dropTargetBot() ?? currentBot();
+    if (!bot) return;
+
+    const dt = event.dataTransfer;
+    const rawFiles = Array.from(dt?.files ?? []);
+    const plainText = (dt?.getData("text/plain") || "").trim();
+    if (rawFiles.length === 0 && !plainText) return;
+
+    if (activePanel() !== "drop-compose") {
+      setDropTargetBotId(bot.agent.id);
+      setDropError(null);
+      setActivePanel("drop-compose");
+      void playKawaiiCue("drawer-open", { subtle: true });
+    } else {
+      void playKawaiiCue("tap", { subtle: true });
+    }
+
+    if (rawFiles.length === 0 && plainText) {
+      setDropPromptText((prev) => (prev.trim() ? `${prev}\n${plainText}` : plainText));
+      requestAnimationFrame(() => dropTextareaRef?.focus());
+      return;
+    }
+
+    if (!props.onImportDroppedFiles) {
+      setDropError("当前环境暂不支持文件导入");
+      return;
+    }
+
+    const remainingSlots = Math.max(0, INPUT_LIMITS.attachments - stagedDrops().length);
+    if (remainingSlots <= 0) {
+      setDropError(`最多可同时添加 ${INPUT_LIMITS.attachments} 个文件`);
+      return;
+    }
+
+    const candidates = rawFiles.slice(0, remainingSlots);
+    const oversized = candidates.filter((f) => f.size > ATTACHMENT_LIMITS.fileBytes);
+    const validFiles = candidates.filter((f) => f.size <= ATTACHMENT_LIMITS.fileBytes);
+    if (oversized.length > 0) {
+      setDropError(
+        `已跳过超过 ${Math.round(ATTACHMENT_LIMITS.fileBytes / (1024 * 1024))}MB 的文件：${oversized[0]?.name ?? ""}`,
+      );
+    } else {
+      setDropError(null);
+    }
+    if (validFiles.length === 0) return;
+
+    setDropStaging(true);
+    try {
+      const payload: AttachmentDataInput[] = await Promise.all(
+        validFiles.map(async (file) => ({
+          name: file.name || "attachment",
+          mimeType: file.type || "application/octet-stream",
+          bytes: new Uint8Array(await file.arrayBuffer()),
+        })),
+      );
+      const imported = await props.onImportDroppedFiles(payload);
+      const nextItems: StagedDropItem[] = imported.map((draft, idx) => {
+        const srcFile = validFiles[idx];
+        const isImg = fileCategoryOf(draft.name, draft.mimeType) === "image";
+        return {
+          draft,
+          thumbUrl: isImg && srcFile ? URL.createObjectURL(srcFile) : null,
+        };
+      });
+      setStagedDrops((prev) => [...prev, ...nextItems]);
+      requestAnimationFrame(() => dropTextareaRef?.focus());
+    } catch (error) {
+      setDropError(error instanceof Error ? error.message : "文件导入失败，请重试");
+    } finally {
+      setDropStaging(false);
+    }
+  }
+
+  function handleDropVoiceToggle(): void {
+    const bot = dropTargetBot();
+    if (!bot) return;
+    if (props.voice.phase === "recording") {
+      void playKawaiiCue("tap", { subtle: true });
+      props.voice.onSend();
+      return;
+    }
+    if (props.voice.phase !== "idle") {
+      props.voice.onCancel();
+      setDropVoiceActive(false);
+      return;
+    }
+    void playKawaiiCue("tap", { subtle: true });
+    setDropError(null);
+    setDropVoiceActive(true);
+    const basePrompt = dropPromptText().trim();
+    props.voice.onStart({
+      seatKey: bot.agent.id,
+      draft: () => "",
+      setDraft: (val) => {
+        const next = val.trim();
+        if (!next) return;
+        setDropPromptText(basePrompt ? `${basePrompt}\n${next}` : next);
+      },
+      send: (text) => {
+        setDropVoiceActive(false);
+        const trimmed = text.trim();
+        if (trimmed) {
+          setDropPromptText(basePrompt ? `${basePrompt}\n${trimmed}` : trimmed);
+        }
+        requestAnimationFrame(() => dropTextareaRef?.focus());
+      },
+      focus: () => dropTextareaRef?.focus(),
+      showError: (msg) => {
+        setDropVoiceActive(false);
+        setDropError(msg);
+      },
+    });
+  }
+
+  async function handleSendDropCompose(): Promise<void> {
+    if (dropSending() || dropStaging()) return;
+    const bot = dropTargetBot();
+    if (!bot) return;
+    if (dropVoiceActive() && props.voice.phase !== "idle") {
+      props.voice.onCancel();
+      setDropVoiceActive(false);
+    }
+    const items = stagedDrops();
+    const text = dropPromptText().trim();
+    if (items.length === 0 && !text) return;
+
+    setDropSending(true);
+    setDropError(null);
+    try {
+      const drafts = items.map((item) => item.draft);
+      const draftIds = drafts.map((d) => d.id);
+      if (bot.agent.id !== currentBot()?.agent.id) {
+        props.onSelectBot(bot.agent.id);
+      }
+      setWaitingReplyForBotId(bot.agent.id);
+      setBaselineReplyId(bot.latestReplyId);
+      setDismissedReplyKey(null);
+      await props.onSendVoiceText(bot.agent.id, text, draftIds, drafts);
+      void playKawaiiCue("message-send", { subtle: true });
+      clearStagedDropsLocal(false);
+      setDropPromptText("");
+      setActivePanel(null);
+      setHovered(false);
+    } catch (error) {
+      setWaitingReplyForBotId(null);
+      setDropError(error instanceof Error ? error.message : "发送失败，请重试");
+    } finally {
+      setDropSending(false);
     }
   }
 
@@ -1172,6 +1474,197 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                 </div>
               </Show>
 
+              {/* Drop-to-Confirm File & Prompt Composer Popup */}
+              <Show when={activePanel() === "drop-compose"}>
+                <div
+                  class={`starbot-companion-card is-drop-compose${fileDragOver() ? " is-drag-over" : ""}`}
+                  data-companion-hit="true"
+                  onDragEnter={handleFileDragEnter}
+                  onDragOver={handleFileDragOver}
+                  onDragLeave={handleFileDragLeave}
+                  onDrop={(e) => void handleFilesDropped(e)}
+                >
+                  <div class="starbot-companion-card-head">
+                    <span class="starbot-drop-head-title">
+                      投喂给 · {dropTargetBot()?.agent.name ?? bot().agent.name}
+                    </span>
+                    <button
+                      type="button"
+                      class="starbot-companion-card-close"
+                      onClick={() => void cancelDropCompose()}
+                      aria-label="关闭"
+                    >
+                      <X />
+                    </button>
+                  </div>
+
+                  {/* Quick target bot chips when multiple bots exist */}
+                  <Show when={props.bots.length > 1}>
+                    <div class="starbot-drop-bot-chips" role="listbox" aria-label="选择接收星友">
+                      <For each={props.bots}>
+                        {(item) => {
+                          const selected = () => (dropTargetBot()?.agent.id ?? bot().agent.id) === item.agent.id;
+                          return (
+                            <button
+                              type="button"
+                              class={`starbot-drop-bot-chip${selected() ? " is-active" : ""}`}
+                              onClick={() => {
+                                void playKawaiiCue("tap", { subtle: true });
+                                setDropTargetBotId(item.agent.id);
+                              }}
+                            >
+                              {item.agent.name}
+                            </button>
+                          );
+                        }}
+                      </For>
+                    </div>
+                  </Show>
+
+                  {/* Staged dropped files / images / audio / video */}
+                  <div class="starbot-drop-files">
+                    <For each={stagedDrops()}>
+                      {(item) => {
+                        const cat = fileCategoryOf(item.draft.name, item.draft.mimeType);
+                        return (
+                          <div class="starbot-drop-file-row" title={item.draft.name}>
+                            <span class={`starbot-drop-file-thumb is-${cat}`}>
+                              <Show
+                                when={item.thumbUrl}
+                                fallback={
+                                  <Show
+                                    when={cat === "video"}
+                                    fallback={
+                                      <Show when={cat === "audio"} fallback={<FileText />}>
+                                        <Mic />
+                                      </Show>
+                                    }
+                                  >
+                                    <Film />
+                                  </Show>
+                                }
+                              >
+                                {(url) => <img src={url()} alt={item.draft.name} />}
+                              </Show>
+                            </span>
+                            <span class="starbot-drop-file-meta">
+                              <strong>{item.draft.name}</strong>
+                              <small>
+                                {cat === "image"
+                                  ? "图片"
+                                  : cat === "video"
+                                    ? "视频"
+                                    : cat === "audio"
+                                      ? "音频"
+                                      : "文件"}{" "}
+                                · {formatFileSize(item.draft.size)}
+                              </small>
+                            </span>
+                            <button
+                              type="button"
+                              class="starbot-drop-file-remove"
+                              aria-label="移除文件"
+                              onClick={() => removeStagedDrop(item.draft.id)}
+                            >
+                              <X />
+                            </button>
+                          </div>
+                        );
+                      }}
+                    </For>
+                    <Show when={dropStaging()}>
+                      <div class="starbot-drop-staging-row">
+                        <span class="starbot-thinking-dots" aria-hidden="true">
+                          <i />
+                          <i />
+                          <i />
+                        </span>
+                        <span>正在导入文件…</span>
+                      </div>
+                    </Show>
+                  </div>
+
+                  {/* Prompt input textarea (type OR voice transcribe) */}
+                  <textarea
+                    ref={dropTextareaRef}
+                    class="starbot-drop-textarea"
+                    rows={3}
+                    value={dropPromptText()}
+                    placeholder="输入想让它执行的任务，或点下方语音转写（可继续拖入更多文件）…"
+                    onInput={(e) => setDropPromptText(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+                        e.preventDefault();
+                        void handleSendDropCompose();
+                      }
+                    }}
+                  />
+
+                  {/* Live voice recording / transcription feedback */}
+                  <Show when={dropVoiceActive() && isRecording()}>
+                    <div class="starbot-drop-voice-live">
+                      <span class="starbot-companion-rec-dot" />
+                      <span>
+                        {props.voice.phase === "transcribing"
+                          ? "正在转写文字…"
+                          : props.voice.liveText || `录音中 ${formatTimer(props.voice.elapsedSeconds)}…`}
+                      </span>
+                    </div>
+                  </Show>
+
+                  <Show when={dropError()}>{(msg) => <div class="starbot-drop-error">{msg()}</div>}</Show>
+
+                  {/* Footer: Voice Transcribe + Cancel + Send */}
+                  <div class="starbot-drop-footer">
+                    <button
+                      type="button"
+                      class={`starbot-drop-voice-btn${dropVoiceActive() && isRecording() ? " is-recording" : ""}`}
+                      onClick={handleDropVoiceToggle}
+                      disabled={dropSending()}
+                      title={dropVoiceActive() && isRecording() ? "点击停止并转写到输入框" : "按一下开始录音并转写"}
+                    >
+                      <Mic />
+                      <span>
+                        {dropVoiceActive() && props.voice.phase === "transcribing"
+                          ? "转写中…"
+                          : dropVoiceActive() && isRecording()
+                            ? `停止 ${formatTimer(props.voice.elapsedSeconds)}`
+                            : "语音转写"}
+                      </span>
+                    </button>
+                    <div class="starbot-drop-footer-right">
+                      <button
+                        type="button"
+                        class="starbot-drop-cancel-btn"
+                        disabled={dropSending()}
+                        onClick={() => void cancelDropCompose()}
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        class="starbot-drop-send-btn"
+                        disabled={
+                          dropStaging() || dropSending() || (stagedDrops().length === 0 && !dropPromptText().trim())
+                        }
+                        onClick={() => void handleSendDropCompose()}
+                      >
+                        <Send />
+                        <span>{dropSending() ? "发送中…" : "发送"}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </Show>
+
+              {/* Magnetic Drop Hint Pill while dragging files over the floating bot */}
+              <Show when={fileDragOver() && activePanel() !== "drop-compose"}>
+                <div class="starbot-companion-drop-pill" data-companion-hit="true">
+                  <Sparkles />
+                  <span>松手投喂给 {bot().agent.name}</span>
+                </div>
+              </Show>
+
               {/* Live Recording Status Pill right above floating bot */}
               <Show when={isRecording() && activePanel() === null}>
                 <button
@@ -1325,10 +1818,14 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
               {/* Single Floating Bot Avatar Character */}
               <div
                 data-companion-hit="true"
-                class={`starbot-companion-orb${isRecording() ? " is-recording" : ""}${isThinking() ? " is-thinking" : ""}${!isThinking() && celebratePhase() !== null ? " is-completed" : ""}`}
+                class={`starbot-companion-orb${isRecording() ? " is-recording" : ""}${isThinking() ? " is-thinking" : ""}${!isThinking() && celebratePhase() !== null ? " is-completed" : ""}${fileDragOver() ? " is-drop-target" : ""}`}
                 onPointerDown={handleOrbPointerDown}
                 onPointerMove={handleOrbPointerMove}
                 onPointerUp={handleOrbPointerUp}
+                onDragEnter={handleFileDragEnter}
+                onDragOver={handleFileDragOver}
+                onDragLeave={handleFileDragLeave}
+                onDrop={(e) => void handleFilesDropped(e)}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -1337,8 +1834,8 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                 }}
                 title={
                   isHalfHiddenResting()
-                    ? `${bot().agent.name}（半隐藏贴边 · 靠近展开，右键调大小或隐藏）`
-                    : `${bot().agent.name}（按住全屏拖动，右键可调整大小比例或隐藏）`
+                    ? `${bot().agent.name}（半隐藏贴边 · 靠近展开，可拖入文件，右键调大小或隐藏）`
+                    : `${bot().agent.name}（拖入文件即可确认发送 · 按住全屏拖动，右键调大小或隐藏）`
                 }
               >
                 <span class="starbot-companion-aura" aria-hidden="true" />
@@ -1349,17 +1846,19 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                     followPointer
                     mood={isThinking() ? "working" : celebratePhase() !== null ? "responded" : bot().mood}
                     cuteEmote={
-                      (isRecording()
-                        ? "music-groove"
-                        : dragDizzy()
-                          ? "dizzy-swirl"
-                          : isThinking()
-                            ? "curious-peek"
-                            : celebratePhase() === "burst"
-                              ? "combo-hearts"
-                              : celebratePhase() === "starry"
-                                ? "starry-eyes"
-                                : null) satisfies ZodiacCuteEmote | null
+                      (fileDragOver()
+                        ? "curious-peek"
+                        : isRecording()
+                          ? "music-groove"
+                          : dragDizzy()
+                            ? "dizzy-swirl"
+                            : isThinking()
+                              ? "curious-peek"
+                              : celebratePhase() === "burst"
+                                ? "combo-hearts"
+                                : celebratePhase() === "starry"
+                                  ? "starry-eyes"
+                                  : null) satisfies ZodiacCuteEmote | null
                     }
                   />
                 </span>

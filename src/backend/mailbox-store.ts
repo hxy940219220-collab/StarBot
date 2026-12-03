@@ -2743,6 +2743,24 @@ export class MailboxStore {
     this.#finishCancellation(delivery, true);
   }
 
+  cancelUnfinishedForAgent(agentId: string): void {
+    const unfinished = this.#state.deliveries.filter(
+      (candidate) =>
+        candidate.recipientAgentId === agentId &&
+        candidate.status !== "completed" &&
+        candidate.status !== "failed" &&
+        candidate.status !== "cancelled",
+    );
+    if (unfinished.length === 0) return;
+    for (const delivery of unfinished) {
+      this.#editHolds.delete(delivery.id);
+      delete delivery.editId;
+      delivery.status = "cancelled";
+      this.#changes.deliveryIds.add(delivery.id);
+    }
+    this.#persist("delivery.cancelled");
+  }
+
   restorePersistedState(): void {
     const persisted = toCurrentMailboxState(this.#database.readMailboxState());
     if (!persisted || !isStoredState(persisted)) throw new Error("Stored mailbox projection is invalid.");

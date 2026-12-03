@@ -5159,10 +5159,24 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
   }
 
   deleteAgent(agentId: string): Effect.Effect<void, AgentLifecycleFailed> {
-    return Effect.sync(() => this.#planContinuation.cancel(agentId)).pipe(
-      Effect.andThen(this.#removal.delete(agentId)),
-      Effect.mapError((failure) => new AgentLifecycleFailed({ operation: "deleteAgent", cause: failure.cause })),
-    );
+    return Effect.gen({ self: this }, function* () {
+      this.#planContinuation.cancel(agentId);
+      const working = this.#conversation.anyWorkingSnapshot(agentId);
+      if (working?.activeTurnId) {
+        yield* this.interrupt(agentId, working.activeTurnId, working.threadId ?? undefined).pipe(Effect.ignore);
+      }
+      yield* Effect.sync(() => {
+        try {
+          this.#mailbox.cancelUnfinishedForAgent(agentId);
+        } catch {}
+      });
+      yield* this.#drain.taskFor(agentId)?.pipe(Effect.ignore) ?? Effect.void;
+      yield* this.#removal
+        .delete(agentId)
+        .pipe(
+          Effect.mapError((failure) => new AgentLifecycleFailed({ operation: "deleteAgent", cause: failure.cause })),
+        );
+    });
   }
 
   #deleteAgentAndPlaces(agentId: string): Effect.Effect<void, AgentLifecycleFailed> {
@@ -6789,7 +6803,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         cause: new Error(sourceText("error.agent.unknown", { id: input.agentId })),
       });
     const agent = yield* this.#store
-      .getOrCreate(input.agentId)
+      .existing(input.agentId)
       .pipe(
         Effect.mapError(
           (failure) => new AgentLifecycleFailed({ operation: "load message agent", cause: failure.cause }),

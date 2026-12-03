@@ -25,6 +25,7 @@ import { useTurns } from "../../turns";
 import { useAgentThreads } from "../agent-threads/agent-threads-context";
 import { useConversation } from "../conversation/conversation-context";
 import { agentConversationKey } from "../conversation/conversation-keys";
+import { agentDockSeats, setAgentDockSeats } from "../agent-dock/agent-dock-preference";
 import { useServers } from "../servers/servers-context";
 import { useSidebar } from "../sidebar/sidebar-context";
 import { type NewAgentDraft, newAgentInput } from "./agent-create-input";
@@ -208,8 +209,13 @@ const AgentActions = createSimpleContext({
     }
 
     const pendingDeletes = new Map<string, () => void>();
-    onCleanup(() => {
+    const flushPendingDeletes = () => {
       for (const commit of [...pendingDeletes.values()]) commit();
+    };
+    window.addEventListener("beforeunload", flushPendingDeletes);
+    onCleanup(() => {
+      window.removeEventListener("beforeunload", flushPendingDeletes);
+      flushPendingDeletes();
     });
 
     let pendingDeletesResumed = Boolean(usePlatform().chatWindow);
@@ -219,16 +225,13 @@ const AgentActions = createSimpleContext({
         if (!listedIds || pendingDeletesResumed) return;
         pendingDeletesResumed = true;
         const serverId = untrack(activeServerId);
-        for (const [agentId, savedAt] of Object.entries(readPendingAgentDeletes(serverId))) {
+        for (const [agentId] of Object.entries(readPendingAgentDeletes(serverId))) {
           if (!listedIds.includes(agentId)) {
             forgetPendingAgentDelete(serverId, agentId);
             continue;
           }
-          const resume = () => {
-            if (scopeIsCurrent() && readPendingAgentDeletes(serverId)[agentId] === savedAt)
-              void deleteAgent(agentId, true);
-          };
-          window.setTimeout(resume, Math.max(0, savedAt + AGENT_DELETE_UNDO_MS - Date.now()));
+          // Immediately complete deletes that were pending before a reload/restart so the bot never lingers back.
+          void deleteAgent(agentId, true);
         }
       },
     );
@@ -280,6 +283,13 @@ const AgentActions = createSimpleContext({
         }
         if (!scopeIsCurrent()) return;
         forgetHiddenAgent(agentId);
+        const savedSeats = agentDockSeats(serverId);
+        if (savedSeats.some((seat) => seat.kind === "agent" && seat.id === agentId)) {
+          setAgentDockSeats(
+            serverId,
+            savedSeats.filter((seat) => !(seat.kind === "agent" && seat.id === agentId)),
+          );
+        }
         threads.forgetAgent(agentId);
         removeConversation(agentId);
         setUiErrors((current) => withoutAgent(current, agentConversationKey(serverId, agentId)));

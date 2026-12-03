@@ -84,6 +84,7 @@ interface DockWindow {
   extent?: AgentDockExtent | null;
   reportedExtent?: AgentDockExtent | null;
   interactive?: boolean;
+  orbHoverGate?: boolean;
   keyboard?: boolean;
 }
 
@@ -99,6 +100,7 @@ export class AgentDockWindowController {
   readonly #followedWindows = new WeakSet<BrowserWindow>();
   #reopens: number[] = [];
   #registeredShortcut: string | null = null;
+  #orbHoverTimer: ReturnType<typeof setInterval> | undefined;
   #destroyed = false;
 
   constructor(options: AgentDockWindowControllerOptions) {
@@ -253,7 +255,46 @@ export class AgentDockWindowController {
 
   #letPointerThrough(entry: DockWindow): void {
     const fixedRegion = this.#options.windowKind === "tool" && (entry.shape?.length ?? 0) > 0;
-    letPointerThrough(this.#options.pointerForwarding, entry.window, !fixedRegion && entry.interactive !== true);
+    const through = !fixedRegion && entry.interactive !== true && entry.orbHoverGate !== true;
+    letPointerThrough(this.#options.pointerForwarding, entry.window, through);
+  }
+
+  #syncOrbHoverTimer(): void {
+    const shouldRun =
+      !this.#destroyed &&
+      this.#options.windowKind === "panel" &&
+      this.#presentation !== null &&
+      this.#liveWindows().length > 0;
+    if (shouldRun && this.#orbHoverTimer === undefined) {
+      this.#orbHoverTimer = setInterval(() => this.#pollOrbHoverGate(), 50);
+    } else if (!shouldRun && this.#orbHoverTimer !== undefined) {
+      clearInterval(this.#orbHoverTimer);
+      this.#orbHoverTimer = undefined;
+    }
+  }
+
+  #pollOrbHoverGate(): void {
+    if (this.#destroyed || this.#drag !== null) return;
+    const cursor = this.#options.screen.getCursorScreenPoint();
+    const radius = companionBotRadius(this.#presentation?.sizePercent);
+    const live = this.#liveWindows();
+    if (live.length === 0) {
+      this.#syncOrbHoverTimer();
+      return;
+    }
+    for (const entry of live) {
+      if (!entry.window.isVisible()) continue;
+      const display = this.#displayOf(entry);
+      if (!display) continue;
+      const placement = this.#placementFor(display);
+      const dist = Math.hypot(cursor.x - placement.centerX, cursor.y - placement.centerY);
+      const wasOver = entry.orbHoverGate === true;
+      const isOver = wasOver ? dist <= radius + 28 : dist <= radius + 18;
+      if (isOver !== wasOver) {
+        entry.orbHoverGate = isOver;
+        this.#letPointerThrough(entry);
+      }
+    }
   }
 
   drag(rendererId: number, phase: AgentDockDragPhase): void {
@@ -474,6 +515,7 @@ export class AgentDockWindowController {
           this.#windows = this.#liveWindows();
           if (this.#presentation === null) {
             for (const { window } of this.#windows) window.hide();
+            this.#syncOrbHoverTimer();
             return Effect.void;
           }
           const targets = this.#targetDisplays();
@@ -504,7 +546,7 @@ export class AgentDockWindowController {
                 ),
               ),
             ),
-          );
+          ).pipe(Effect.ensuring(Effect.sync(() => this.#syncOrbHoverTimer())));
         }),
       )
       .pipe(Effect.asVoid);
@@ -598,6 +640,10 @@ export class AgentDockWindowController {
 
   destroy(): void {
     this.#destroyed = true;
+    if (this.#orbHoverTimer !== undefined) {
+      clearInterval(this.#orbHoverTimer);
+      this.#orbHoverTimer = undefined;
+    }
     this.setShortcut(null);
     this.#destroyWindow();
   }

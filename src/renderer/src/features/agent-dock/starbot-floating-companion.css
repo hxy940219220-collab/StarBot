@@ -1192,3 +1192,363 @@
   border-color: rgba(253, 164, 175, 0.72);
   color: #fff1f2;
 }
+
+/* ==========================================================================
+   Drag-and-Drop File Feed onto Floating Companion & Confirm Composer Popup
+   ========================================================================== */
+
+.starbot-companion-orb.is-drop-target {
+  transform: scale(1.14);
+  filter: drop-shadow(0 0 22px rgba(139, 92, 246, 0.78));
+}
+
+.starbot-companion-orb.is-drop-target .starbot-companion-aura {
+  opacity: 1;
+  inset: -8px;
+  border-style: dashed;
+  border-color: #a78bfa;
+  box-shadow:
+    0 0 18px rgba(139, 92, 246, 0.55),
+    inset 0 0 14px rgba(110, 243, 223, 0.35);
+  animation: starbot-aura-spin 2.2s linear infinite;
+}
+
+.starbot-companion-drop-pill {
+  position: absolute;
+  bottom: calc(100% + 14px);
+  left: 50%;
+  transform: translateX(calc(-50% + var(--bubble-shift-x, 0px)));
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(88, 50, 180, 0.96) 0%, rgba(28, 22, 58, 0.96) 100%);
+  border: 1px solid rgba(196, 174, 255, 0.72);
+  box-shadow: 0 10px 26px rgba(10, 6, 30, 0.58);
+  color: #f8f5ff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 30;
+}
+
+.starbot-companion-anchor.is-bubble-below .starbot-companion-drop-pill {
+  bottom: auto;
+  top: calc(100% + 14px);
+}
+
+.starbot-companion-drop-pill svg {
+  width: 13px;
+  height: 13px;
+  color: #6ef3df;
+}
+
+.starbot-companion-card.is-drop-compose {
+  width: 296px;
+  max-height: 410px;
+  gap: 9px;
+  padding: 12px 13px;
+  z-index: 35;
+}
+
+.starbot-companion-card.is-drop-compose.is-drag-over {
+  border-color: rgba(167, 139, 250, 0.92);
+  box-shadow:
+    0 16px 38px rgba(6, 4, 18, 0.72),
+    0 0 0 2px rgba(139, 92, 246, 0.45);
+}
+
+.starbot-drop-head-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.starbot-drop-bot-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 54px;
+  overflow-y: auto;
+}
+
+.starbot-drop-bot-chip {
+  appearance: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(186, 166, 255, 0.24);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(238, 232, 255, 0.82);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.starbot-drop-bot-chip:hover {
+  background: rgba(138, 102, 255, 0.22);
+  color: #ffffff;
+}
+
+.starbot-drop-bot-chip.is-active {
+  background: linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%);
+  border-color: rgba(232, 218, 255, 0.85);
+  color: #ffffff;
+}
+
+.starbot-drop-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 132px;
+  overflow-y: auto;
+}
+
+.starbot-drop-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(186, 166, 255, 0.18);
+}
+
+.starbot-drop-file-thumb {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(139, 92, 246, 0.22);
+  color: #d8c8ff;
+}
+
+.starbot-drop-file-thumb.is-video {
+  background: rgba(14, 165, 233, 0.22);
+  color: #7dd3fc;
+}
+
+.starbot-drop-file-thumb.is-audio {
+  background: rgba(236, 72, 153, 0.22);
+  color: #f9a8d4;
+}
+
+.starbot-drop-file-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.starbot-drop-file-thumb svg {
+  width: 15px;
+  height: 15px;
+}
+
+.starbot-drop-file-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.starbot-drop-file-meta strong {
+  font-size: 12px;
+  font-weight: 500;
+  color: #f6f3ff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.starbot-drop-file-meta small {
+  font-size: 10.5px;
+  color: rgba(214, 204, 245, 0.72);
+}
+
+.starbot-drop-file-remove {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(236, 230, 255, 0.78);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.starbot-drop-file-remove:hover {
+  background: rgba(244, 63, 94, 0.34);
+  color: #ffffff;
+}
+
+.starbot-drop-file-remove svg {
+  width: 11px;
+  height: 11px;
+}
+
+.starbot-drop-staging-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  color: rgba(218, 208, 255, 0.86);
+}
+
+.starbot-drop-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  min-height: 66px;
+  max-height: 112px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(186, 166, 255, 0.26);
+  background: rgba(11, 8, 24, 0.76);
+  color: #f7f4ff;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+  outline: none;
+  user-select: text;
+  transition: border-color 140ms ease;
+}
+
+.starbot-drop-textarea::placeholder {
+  color: rgba(196, 186, 232, 0.52);
+}
+
+.starbot-drop-textarea:focus {
+  border-color: rgba(167, 139, 250, 0.86);
+}
+
+.starbot-drop-voice-live {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: rgba(236, 72, 153, 0.16);
+  border: 1px solid rgba(244, 114, 182, 0.36);
+  color: #fce7f3;
+  font-size: 11.5px;
+}
+
+.starbot-drop-error {
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(244, 63, 94, 0.16);
+  border: 1px solid rgba(251, 113, 133, 0.38);
+  color: #fecdd3;
+  font-size: 11.5px;
+}
+
+.starbot-drop-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.starbot-drop-footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.starbot-drop-voice-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(186, 166, 255, 0.28);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ede9fe;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease;
+}
+
+.starbot-drop-voice-btn:hover:not(:disabled) {
+  background: rgba(138, 102, 255, 0.24);
+  border-color: rgba(206, 188, 255, 0.65);
+}
+
+.starbot-drop-voice-btn.is-recording {
+  background: linear-gradient(135deg, #ec4899 0%, #db2777 100%);
+  border-color: #fbcfe8;
+  color: #ffffff;
+}
+
+.starbot-drop-voice-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.starbot-drop-cancel-btn {
+  appearance: none;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(186, 166, 255, 0.2);
+  background: transparent;
+  color: rgba(226, 218, 255, 0.78);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.starbot-drop-cancel-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.starbot-drop-send-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(216, 196, 255, 0.65);
+  background: linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    opacity 140ms ease,
+    transform 120ms ease;
+}
+
+.starbot-drop-send-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.starbot-drop-send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.starbot-drop-send-btn svg {
+  width: 12px;
+  height: 12px;
+}

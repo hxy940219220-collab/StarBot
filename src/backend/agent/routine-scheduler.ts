@@ -1074,7 +1074,7 @@ export class RoutineScheduler implements RoutineDueSource {
     if (skipped) return skipped;
     recordRestartActivity();
     const validateRecipient = yield* routineStep(() => this.#mailbox.prepareDelivery([run.agentId]));
-    const agent = yield* this.#store.getOrCreate(run.agentId).pipe(toRoutineOperationFailed);
+    const agent = yield* this.#store.existing(run.agentId).pipe(toRoutineOperationFailed);
     return yield* Effect.gen({ self: this }, function* () {
       yield* routineStep(validateRecipient);
       const thread = yield* routineStep(() => {

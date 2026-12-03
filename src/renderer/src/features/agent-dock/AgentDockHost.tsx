@@ -921,8 +921,14 @@ function WindowAgentDock(props: { serverId: string }) {
         dock.setCompanionSelectedId(agentId);
         selectAgent(agentId);
       }}
-      onSendVoiceText={async (agentId, text) => {
-        await sendMessage(text, [], null, { agentId, serverId: props.serverId });
+      onImportDroppedFiles={(files) => agentDockPort().agent.importAttachmentData(files, props.serverId)}
+      onDiscardAttachment={(attachmentId) =>
+        agentDockPort()
+          .agent.discardDraftAttachment(attachmentId, props.serverId)
+          .catch(() => undefined)
+      }
+      onSendVoiceText={async (agentId, text, _attachmentDraftIds, stagedAttachments) => {
+        await sendMessage(text, stagedAttachments ?? [], null, { agentId, serverId: props.serverId });
       }}
       onSwitchModel={(agentId, provider, model) => {
         dock.switchAgentModel(agentId, provider, model);

@@ -1161,7 +1161,7 @@ export async function createApplicationServices({
             text: action.text,
             recipientAgentId: leadingAddress(action.text).mentions[0]?.id ?? null,
             replyToMessageId: null,
-            attachmentDraftIds: [],
+            attachmentDraftIds: action.attachmentDraftIds ?? [],
           };
           const sent =
             action.serverId === LOCAL_SERVER_ID
@@ -1177,6 +1177,7 @@ export async function createApplicationServices({
             serverId: action.serverId,
             agentId: action.seat.id,
             text: action.text,
+            ...(action.attachmentDraftIds?.length ? { attachmentDraftIds: action.attachmentDraftIds } : {}),
             clientMessageId: action.clientMessageId,
           },
           agents,
