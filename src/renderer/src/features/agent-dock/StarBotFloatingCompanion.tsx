@@ -462,15 +462,15 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
   const effectiveAnchor = createMemo(() => {
     const rx = rawAnchorX();
     const ry = rawAnchorY();
-    if (!isInteracting()) return { x: rx, y: ry };
-    const minSafeX = botRadius() + 10;
-    const maxSafeX = Math.max(minSafeX, stageW() - botRadius() - 10);
-    const minSafeY = orbitalRadius() + 20;
-    const maxSafeY = Math.max(minSafeY, stageH() - orbitalRadius() - 20);
-    return {
-      x: Math.min(maxSafeX, Math.max(minSafeX, rx)),
-      y: Math.min(maxSafeY, Math.max(minSafeY, ry)),
-    };
+    const docked = currentDockedEdge();
+    // Never shove a free-floating mascot away from the cursor on hover.
+    // Only peek out along the single docked axis when intentionally half-hidden on a screen edge.
+    if (!isInteracting() || docked === null) return { x: rx, y: ry };
+    const r = botRadius();
+    if (docked === "left") return { x: Math.max(r, rx), y: ry };
+    if (docked === "right") return { x: Math.min(stageW() - r, rx), y: ry };
+    if (docked === "top") return { x: rx, y: Math.max(r, ry) };
+    return { x: rx, y: Math.min(stageH() - r, ry) };
   });
 
   const cardShiftY = createMemo(() => {
@@ -512,16 +512,45 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     return 0;
   });
 
-  // 4 smooth orbital arc buttons biased away from the top/bottom bubble so they NEVER collide at any size (70%-140%).
+  // 4 smooth orbital arc buttons that adapt their arc angle to available vertical space so the mascot
+  // NEVER has to jump away from the mouse near screen edges, while avoiding top/bottom bubbles.
   // Hide & size-scaling live in the right-click context menu on the mascot.
   const orbitalButtons = createMemo(() => {
-    const step = 35 - sizeRatio() * 6;
+    const baseStep = 35 - sizeRatio() * 6;
     const below = topBubbleBelow();
-    const centerDeg = expandLeft() ? (below ? 210 : 150) : below ? -30 : 30;
-    const anglesDeg = expandLeft()
+    const radius = orbitalRadius();
+    const leftSide = expandLeft();
+    const desiredCenter = leftSide ? (below ? 210 : 150) : below ? -30 : 30;
+
+    let spaceAbove = effectiveAnchor().y;
+    let spaceBelow = stageH() - effectiveAnchor().y;
+    if (props.inWindow) {
+      const vh = typeof window !== "undefined" ? window.innerHeight : 720;
+      const docked = inWindowDockedEdge();
+      const effectiveBottom =
+        isInteracting() && docked === "bottom"
+          ? 0
+          : isInteracting() && docked === "top"
+            ? vh - botDiameter()
+            : windowPos().y;
+      spaceBelow = effectiveBottom + botRadius();
+      spaceAbove = vh - spaceBelow;
+    }
+
+    const edgePad = 22;
+    const maxSin = Math.max(-0.95, Math.min(1, (spaceBelow - edgePad) / radius));
+    const minSin = Math.min(0.95, Math.max(-1, -(spaceAbove - edgePad) / radius));
+    const asinDeg = (v: number) => (Math.asin(Math.max(-1, Math.min(1, v))) * 180) / Math.PI;
+    const angleLower = leftSide ? 180 - asinDeg(maxSin) : asinDeg(minSin);
+    const angleUpper = leftSide ? 180 - asinDeg(minSin) : asinDeg(maxSin);
+    const availableSpan = Math.max(72, angleUpper - angleLower);
+    const step = Math.min(baseStep, Math.max(24, availableSpan / 3));
+    const halfSpan = step * 1.5;
+    const centerDeg = Math.min(angleUpper - halfSpan, Math.max(angleLower + halfSpan, desiredCenter));
+
+    const anglesDeg = leftSide
       ? [centerDeg - step * 1.5, centerDeg - step * 0.5, centerDeg + step * 0.5, centerDeg + step * 1.5]
       : [centerDeg + step * 1.5, centerDeg + step * 0.5, centerDeg - step * 0.5, centerDeg - step * 1.5];
-    const radius = orbitalRadius();
     const specs = [
       { id: "bots" as const, label: "切换星友", delayMs: 0 },
       { id: "voice" as const, label: isRecording() ? "点击结束并发送" : "录音快聊", delayMs: 36 },
@@ -735,16 +764,16 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                 ? {
                     right: `${
                       isInteracting() && inWindowDockedEdge() === "right"
-                        ? 8
+                        ? 0
                         : isInteracting() && inWindowDockedEdge() === "left"
-                          ? window.innerWidth - botDiameter() - 8
+                          ? window.innerWidth - botDiameter()
                           : windowPos().x
                     }px`,
                     bottom: `${
                       isInteracting() && inWindowDockedEdge() === "bottom"
-                        ? orbitalRadius()
+                        ? 0
                         : isInteracting() && inWindowDockedEdge() === "top"
-                          ? window.innerHeight - botDiameter() - orbitalRadius()
+                          ? window.innerHeight - botDiameter()
                           : windowPos().y
                     }px`,
                   }
@@ -769,7 +798,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
               onMouseLeave={leaveHover}
             >
               {/* Invisible edge hover bridge so sliding out from a screen edge never drops pointer hover */}
-              <Show when={!props.inWindow && isInteracting() && currentDockedEdge() !== null}>
+              <Show when={isInteracting() && currentDockedEdge() !== null}>
                 <span
                   class={`starbot-companion-edge-bridge is-bridge-${currentDockedEdge()}`}
                   data-companion-hit="true"
