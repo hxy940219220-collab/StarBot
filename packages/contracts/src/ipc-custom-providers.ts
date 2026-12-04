@@ -283,3 +283,24 @@ export function customProviderOfModel<T extends { readonly id: string }>(
 export function isCustomProviderHeaderName(value: unknown): value is string {
   return isString(value) && value.length > 0 && CUSTOM_PROVIDER_HEADER_NAME_PATTERN.test(value);
 }
+
+const MODEL_CONTEXT_WINDOW_RULES: readonly (readonly [string, number])[] = [
+  ["gemini", 1_000_000],
+  ["grok-4", 256_000],
+  ["grok", 131_072],
+  ["gpt-5", 258_000],
+  ["codex", 258_000],
+];
+
+/**
+ * Fallback context window size (in tokens) when a provider/runtime does not
+ * explicitly report `modelContextWindow` or a custom endpoint override.
+ */
+export function inferModelContextWindow(modelId: string | null | undefined): number {
+  const id = (modelId ?? "").toLowerCase();
+  if (id.includes("claude")) return id.includes("[1m]") ? 1_000_000 : 200_000;
+  for (const [needle, tokens] of MODEL_CONTEXT_WINDOW_RULES) {
+    if (id.includes(needle)) return tokens;
+  }
+  return 128_000;
+}

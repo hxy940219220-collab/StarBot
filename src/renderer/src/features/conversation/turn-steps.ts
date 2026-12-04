@@ -18,7 +18,9 @@ function sameSteps(left: readonly AgentStep[], right: readonly AgentStep[]): boo
       const other = right[index];
       if (other?.id !== step.id || other.kind !== step.kind) return false;
       if (step.kind === "memory" && other.kind === "memory" && other.change.action !== step.change.action) return false;
-      if (step.kind === "progress" && other.kind === "progress" && other.error !== step.error) return false;
+      if (step.kind === "progress" && other.kind === "progress") {
+        if (Boolean(other.failed) !== Boolean(step.failed) || other.error !== step.error) return false;
+      }
       return stepText(other) === stepText(step);
     })
   );
@@ -201,8 +203,16 @@ export function createTurnSteps(deps: {
     return { thinking, memory, subagents, answers, silent, answerTimes, startTimes, traces, sent, replies };
   });
 
+  function traceStepText(step: ConversationTurnTrace["steps"][number]): string {
+    const label = step.text?.trim() || step.command?.trim().split("\n", 1)[0]?.trim();
+    if (label) return label;
+    if (step.kind === "reasoning") return "chat.trace.step.thinking";
+    if (step.kind === "message") return "chat.trace.step.answer";
+    return "chat.steps.failedStepFallback";
+  }
+
   function timedSteps(turnId: string): TimedStep[] {
-    const { thinking } = sources();
+    const { thinking, traces, subagents } = sources();
     const now = Date.now();
     const thoughts = thinking.get(turnId);
     const timed: TimedStep[] = [];
@@ -215,18 +225,83 @@ export function createTurnSteps(deps: {
       timed.push({ step: { id, kind: "thinking", text }, at });
     }
     const lines = deps.lines()?.[turnId] ?? [];
-    for (const line of lines) {
-      timed.push({ step: { id: line.id, kind: "progress", text: line.text, error: line.error }, at: line.at });
-    }
+    const traceSteps = traces.get(turnId)?.steps ?? [];
     if (lines.length === 0) {
-      for (const step of sources().traces.get(turnId)?.steps ?? []) {
+      for (const step of traceSteps) {
         const at = Date.parse(step.startedAt);
-        if (step.kind !== "tool" || !step.text?.trim() || !Number.isFinite(at)) continue;
+        const failed = step.failed === true || Boolean(step.error?.trim());
+        if ((step.kind !== "tool" && !failed) || !Number.isFinite(at)) continue;
+        const text = step.kind === "tool" && !failed ? step.text?.trim() : traceStepText(step);
+        if (!text) continue;
         timed.push({
-          step: { id: `${turnId}:trace:${step.id}`, kind: "progress", text: step.text, error: step.error },
+          step: {
+            id: `${turnId}:trace:${step.id}`,
+            kind: "progress",
+            text,
+            ...(failed ? { failed: true } : {}),
+            ...(step.error ? { error: step.error } : {}),
+          },
           at,
         });
       }
+    } else {
+      const failedTrace = traceSteps.filter((step) => step.failed === true || Boolean(step.error?.trim()));
+      const matchedTraceIds = new Set<string>();
+      for (const line of lines) {
+        const match = failedTrace.find(
+          (candidate) => !matchedTraceIds.has(candidate.id) && candidate.text?.trim() === line.text.trim(),
+        );
+        if (match) matchedTraceIds.add(match.id);
+        const error = line.error ?? match?.error;
+        const failed = Boolean(error) || match?.failed === true;
+        timed.push({
+          step: {
+            id: line.id,
+            kind: "progress",
+            text: line.text,
+            ...(failed ? { failed: true } : {}),
+            ...(error ? { error } : {}),
+          },
+          at: line.at,
+        });
+      }
+      for (const step of failedTrace) {
+        if (matchedTraceIds.has(step.id)) continue;
+        const at = Date.parse(step.startedAt);
+        if (!Number.isFinite(at)) continue;
+        timed.push({
+          step: {
+            id: `${turnId}:trace:${step.id}`,
+            kind: "progress",
+            text: traceStepText(step),
+            failed: true,
+            ...(step.error ? { error: step.error } : {}),
+          },
+          at,
+        });
+      }
+    }
+    for (const subagent of subagents.get(turnId)?.subagents ?? []) {
+      if (subagent.status !== "failed") continue;
+      const alreadyShown = timed.some(
+        ({ step }) =>
+          step.kind === "progress" &&
+          (step.failed || step.error) &&
+          (step.text === subagent.title || (subagent.error && step.error === subagent.error)),
+      );
+      if (alreadyShown) continue;
+      const at = Date.parse(subagent.endedAt ?? subagent.startedAt);
+      if (!Number.isFinite(at)) continue;
+      timed.push({
+        step: {
+          id: `${turnId}:subagent:${subagent.id}`,
+          kind: "progress",
+          text: subagent.title,
+          failed: true,
+          ...(subagent.error ? { error: subagent.error } : {}),
+        },
+        at,
+      });
     }
     return timed.sort((left, right) => left.at - right.at);
   }

@@ -19,6 +19,7 @@ import {
   clampConversationSubagents,
   conversationPlanText,
   conversationSubagentsText,
+  inferModelContextWindow,
   isAgentAnswer,
   isAgentContextCategories,
   latestTurnAnswer,
@@ -117,8 +118,8 @@ import { shellReadPaths, shellWorkFolders, ThreadFileHistory } from "./thread-fi
 import {
   isNonActionableCodexWarning,
   isToolItem,
-  starBotTool,
   refusedSessionFailure,
+  starBotTool,
   type ToolUsageSignal,
   toolActivity,
   toolCallName,
@@ -1543,6 +1544,31 @@ export class TurnLifecycle {
             usage.estimated === true,
             isAgentContextCategories(usage.categories) ? usage.categories : undefined,
           );
+        return;
+      }
+      case "starbot/usage": {
+        if (!threadId || !agentId) return;
+        if (this.#conversation.openClientFor(threadId) !== source) return;
+        if (this.#compaction.hasExactWindowUsage(threadId)) return;
+        const usage = getRecord(params, "usage");
+        if (!usage) return;
+        const promptUsed = promptContextTokens(usage);
+        if (promptUsed === null) return;
+        const customWindow = source.contextWindow?.(threadId) ?? null;
+        const turnId = getString(params, "turnId");
+        const model =
+          (turnId ? this.#hooks.turnModel(agentId, turnId) : null) ??
+          this.#store.list().find((candidate) => candidate.id === agentId)?.model ??
+          null;
+        const windowTokens = customWindow && customWindow > 0 ? customWindow : inferModelContextWindow(model);
+        this.#compaction.observeUsage(
+          threadId,
+          promptUsed,
+          windowTokens,
+          source.contextCompaction === "native" || source.compactsItself === true,
+          compactsOnRequest(source.contextCompaction) ? 0.8 : null,
+          !(customWindow && customWindow > 0),
+        );
         return;
       }
       case "starbot/turn-continues": {
@@ -3727,6 +3753,20 @@ function subagentStates(subagents: readonly ConversationSubagent[]): string {
 }
 
 const ENDED_TASK_REPORT_REASON_LIMIT = 2_000;
+
+function promptContextTokens(usage: DynamicRecord): number | null {
+  const numeric = (value: unknown): number =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+  if (typeof usage.inputTokens !== "number" || !Number.isFinite(usage.inputTokens) || usage.inputTokens < 0) {
+    return null;
+  }
+  return (
+    usage.inputTokens +
+    numeric(usage.cachedReadTokens) +
+    numeric(usage.cacheCreationTokens) +
+    numeric(usage.cachedWriteTokens)
+  );
+}
 
 function endedTaskReportNote(reason: string | null, fallback: string): string {
   return [

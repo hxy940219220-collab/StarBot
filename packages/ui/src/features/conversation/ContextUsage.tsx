@@ -8,6 +8,8 @@ import type { AppTextKey } from "@starbot/i18n";
 import {
   Button,
   CircleCheck,
+  LabelTooltip,
+  LabelTooltipTrigger,
   LoaderCircle,
   Marker,
   MarkerContent,
@@ -113,7 +115,9 @@ export function ContextUsageMeter(props: {
   };
   const [confirming, setConfirming] = createSignal(false);
   const [trigger, setTrigger] = createSignal<HTMLElement>();
-  const percent = () => format.percent(usedShare(props.usage), { maximumFractionDigits: 0 });
+  const share = () => usedShare(props.usage);
+  const percent = () => format.percent(share(), { maximumFractionDigits: 0 });
+  const remainingPercent = () => format.percent(Math.max(0, 1 - share()), { maximumFractionDigits: 0 });
   const level = () => meterLevel(props.usage);
   const ringTone = (): RadialProgressTone => {
     const current = level();
@@ -131,26 +135,51 @@ export function ContextUsageMeter(props: {
         placement="top-end"
         gutter={8}
       >
-        <Popover.Trigger
-          ref={setTrigger}
-          class="composer-button context-meter-trigger"
-          aria-label={
-            props.usage.compacting
-              ? t("composer.context.labelCompacting")
-              : t(props.usage.estimated ? "composer.context.labelEstimated" : "composer.context.label", {
-                  percent: percent(),
-                })
+        <LabelTooltip
+          placement="top"
+          class="context-meter-tooltip"
+          disabled={open()}
+          content={
+            <div class="context-meter-tooltip-body">
+              <div class="context-meter-tooltip-title">{t("composer.context.tooltipTitle")}</div>
+              <div class="context-meter-tooltip-usage">
+                {t("composer.context.tooltipUsage", { used: percent(), free: remainingPercent() })}
+              </div>
+              <div class="context-meter-tooltip-tokens">
+                {t(
+                  props.usage.estimated ? "composer.context.tooltipTokensEstimated" : "composer.context.tooltipTokens",
+                  {
+                    used: format.compact(props.usage.usedTokens),
+                    total: format.compact(props.usage.windowTokens),
+                  },
+                )}
+              </div>
+            </div>
           }
         >
-          <RadialProgress
-            class="context-meter-ring"
-            aria-hidden="true"
-            value={props.usage.compacting ? 28 : usedShare(props.usage) * 100}
-            tone={ringTone()}
-            data-level={level()}
-            data-compacting={props.usage.compacting ? "" : undefined}
-          />
-        </Popover.Trigger>
+          <LabelTooltipTrigger as="span" class="context-meter-tooltip-host">
+            <Popover.Trigger
+              ref={setTrigger}
+              class="composer-button context-meter-trigger"
+              aria-label={
+                props.usage.compacting
+                  ? t("composer.context.labelCompacting")
+                  : t(props.usage.estimated ? "composer.context.labelEstimated" : "composer.context.label", {
+                      percent: percent(),
+                    })
+              }
+            >
+              <RadialProgress
+                class="context-meter-ring"
+                aria-hidden="true"
+                value={props.usage.compacting ? 28 : share() * 100}
+                tone={ringTone()}
+                data-level={level()}
+                data-compacting={props.usage.compacting ? "" : undefined}
+              />
+            </Popover.Trigger>
+          </LabelTooltipTrigger>
+        </LabelTooltip>
         <Popover.Portal>
           <Popover.Content ref={(element) => (popover = element)} class="ui-popover-menu-surface context-meter-popover">
             <ContentExitMotion panel={() => popover} />

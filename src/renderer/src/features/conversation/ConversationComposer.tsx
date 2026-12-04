@@ -10,6 +10,7 @@ import {
   canPreviewAttachment,
   customProviderOfModel,
   DEFAULT_PROVIDER_ACCOUNT_ID,
+  inferModelContextWindow,
   type QueueSnapshot,
   queueHoldWorker,
   routineRunsTurn,
@@ -43,6 +44,7 @@ import { ComposerStackCard } from "@starbot/ui/features/conversation/ComposerSta
 import {
   ComposerCompactionNotice,
   ContextUsageMeter,
+  type ContextUsageView,
   contextUsageView,
 } from "@starbot/ui/features/conversation/ContextUsage";
 import { type OpenWaitItem, OpenWaits } from "@starbot/ui/features/conversation/OpenWaits";
@@ -65,6 +67,18 @@ import { currentConversationTarget } from "./stores/composer-store";
 
 const [dismissedCompactions, setDismissedCompactions] = createSignal<Record<string, string>>({});
 const [dismissedUsageLimits, setDismissedUsageLimits] = createStore<Record<string, Record<string, string>>>({});
+
+function fallbackModelContextWindow(
+  provider: AgentProviderId,
+  modelId: string | undefined,
+  customProviders: readonly CustomProviderSummary[],
+): number {
+  const customId = modelId ? savedCustomModelId(provider, modelId) : null;
+  const custom = customId ? customProviderOfModel(customId, customProviders) : undefined;
+  const matched = custom?.models.find((item) => item.id === customId || `${custom.id}/${item.id}` === customId);
+  if (matched?.contextWindow && matched.contextWindow > 0) return matched.contextWindow;
+  return inferModelContextWindow(modelId);
+}
 
 export function ConversationComposer() {
   const {
@@ -151,6 +165,7 @@ export function ConversationComposer() {
     sideThreadOpen,
     canTeachBrowserTask,
     openBrowserTeach,
+    timelineMessages,
   } = useConversationViewScope();
   const { t, format, errorMessage, sourceText: localizeSourceText } = useText();
   const voicePhase = () => (voiceThreadKey() === undefined ? sharedVoicePhase() : "idle");
@@ -236,6 +251,34 @@ export function ConversationComposer() {
     props.contextState?.agentId === props.agent?.id && props.contextState?.threadId === props.agent?.threadId
       ? props.contextState
       : undefined;
+  const composerContextUsage = createMemo<ContextUsageView | undefined>(() => {
+    const live = contextUsageView(context());
+    if (live) return live;
+    if (channel || !props.agent) return undefined;
+    const windowTokens = fallbackModelContextWindow(
+      props.agent.provider,
+      props.agent.model,
+      props.customProviders ?? [],
+    );
+    const chars = timelineMessages().reduce((sum, message) => sum + (message.body?.length ?? 0), 0);
+    const usedTokens = Math.min(windowTokens, Math.round(chars * 0.45));
+    const provider = props.agent.provider;
+    return {
+      usedTokens,
+      windowTokens,
+      autoCompactAt:
+        provider === "codex" ||
+        provider === "muse" ||
+        provider === "pi" ||
+        provider === "antigravity" ||
+        provider === "opencode"
+          ? 0.8
+          : null,
+      nativeManaged: provider === "claude",
+      estimated: true,
+      compacting: false,
+    };
+  });
   const newChat = () =>
     props.agent && props.onClearAgentContext ? { agent: props.agent, start: props.onClearAgentContext } : undefined;
   const newChatMenuItem = () => {
@@ -866,7 +909,7 @@ export function ConversationComposer() {
               onTeach={teachTask()}
             />
             <div class="composer-primary-actions">
-              <Show when={contextUsageView(context())}>
+              <Show when={composerContextUsage()}>
                 {(usage) => (
                   <ContextUsageMeter newChat={newChat()} compact={props.onCompactAgentContext} usage={usage()} />
                 )}

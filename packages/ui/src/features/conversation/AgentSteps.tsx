@@ -1,6 +1,6 @@
+import type { JSX } from "@solidjs/web";
 import type { ConversationMemoryChange } from "@starbot/contracts/ipc";
 import { countConversationMemoryChanges } from "@starbot/contracts/ipc";
-import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createUniqueId, For, onSettled, Show } from "solid-js";
 import { Badge } from "../../badge";
 import { Button } from "../../button";
@@ -13,9 +13,13 @@ import { type TraceKeyboard, type TraceSpan, TraceWaterfallDialog } from "./Trac
 
 export type AgentStep =
   | { id: string; kind: "thinking"; text: string }
-  | { id: string; kind: "progress"; text: string; error?: string | undefined }
+  | { id: string; kind: "progress"; text: string; failed?: boolean | undefined; error?: string | undefined }
   | { id: string; kind: "memory"; change: ConversationMemoryChange }
   | { id: string; kind: "memory-summary"; text: string };
+
+function isFailedStep(step: AgentStep): step is Extract<AgentStep, { kind: "progress" }> {
+  return step.kind === "progress" && (step.failed === true || Boolean(step.error));
+}
 
 const STEPS_MAX_HEIGHT = 220;
 
@@ -32,7 +36,7 @@ export function AgentStepList(props: {
   id?: string;
   focus?: { id: string } | null | undefined;
 }) {
-  const { t } = useText();
+  const { t, sourceText } = useText();
   const [contentHeight, setContentHeight] = createSignal(0);
   let content: HTMLOListElement | undefined;
   onSettled(() => {
@@ -42,12 +46,18 @@ export function AgentStepList(props: {
     observer.observe(element);
     return () => observer.disconnect();
   });
+  const [pickedStepId, setPickedStepId] = createSignal<string | null>(null);
+  const failedSteps = createMemo(() => props.steps.filter(isFailedStep));
+  const scrollToStep = (id: string) => {
+    setPickedStepId(id);
+    const step = content?.querySelector(`[data-step-id="${CSS.escape(id)}"]`);
+    step?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+  };
   createEffect(
     () => props.focus,
     (focus) => {
       if (!focus) return;
-      const step = content?.querySelector(`[data-step-id="${CSS.escape(focus.id)}"]`);
-      step?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      scrollToStep(focus.id);
     },
   );
   const capped = () => contentHeight() > STEPS_MAX_HEIGHT;
@@ -62,14 +72,32 @@ export function AgentStepList(props: {
       data-scrolls={scrolls() ? "" : undefined}
       tabindex={scrolls() ? 0 : undefined}
     >
+      <Show when={!props.live && failedSteps().length > 0 && props.steps.length > 3}>
+        <div class="agent-steps-failure-bar">
+          <For each={failedSteps()}>
+            {(failed) => (
+              <button
+                type="button"
+                class="agent-steps-failure-jump"
+                onClick={() => scrollToStep(failed.id)}
+                title={t("chat.steps.failedJump")}
+              >
+                <span class="agent-step-failed-badge">{t("chat.steps.failedTag")}</span>
+                <span class="agent-steps-failure-jump-text">{sourceText(failed.text)}</span>
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
       <ol ref={content} class="agent-steps-list" style={{ transform: `translateY(${offset()}px)` }}>
         <For each={props.steps} keyed={(step) => step.id}>
           {(step, index) => (
             <li
               class="agent-step"
               data-kind={step().kind}
+              data-failed={isFailedStep(step()) ? "" : undefined}
               data-step-id={step().id}
-              data-focused={props.focus?.id === step().id ? "" : undefined}
+              data-focused={pickedStepId() === step().id ? "" : undefined}
             >
               <StepIcon kind={step().kind} />
               <StepBody step={step()} newest={props.live && index() === props.steps.length - 1} />
@@ -83,7 +111,7 @@ export function AgentStepList(props: {
 
 function StepBody(props: { step: AgentStep; newest: boolean }) {
   const text = useText();
-  const failure = () => (props.step.kind === "progress" && props.step.error ? props.step : undefined);
+  const failure = () => (isFailedStep(props.step) ? props.step : undefined);
   return (
     <Show when={failure()} fallback={stepBody(props.step, props.newest, text)}>
       {(step) => <FailedStep text={text.sourceText(step().text)} error={step().error} newest={props.newest} />}
@@ -128,18 +156,22 @@ function stepBody(step: AgentStep, newest: boolean, text: TextValue): JSX.Elemen
 function FailedStep(props: { text: string; error: string | undefined; newest: boolean }) {
   const { t } = useText();
   const outputId = createUniqueId();
-  const [open, setOpen] = createSignal(false);
+  const [open, setOpen] = createSignal(!props.newest);
   const expanded = () => (open() ? "true" : "false");
   const controls = () => (open() ? outputId : undefined);
   const label = () => t(open() ? "chat.steps.hideError" : "chat.steps.showError");
+  const detail = () => props.error?.trim() || t("chat.steps.noErrorDetail");
   return (
     <div class="agent-step-failed">
-      <span class={["agent-step-text", { "agent-activity-label": props.newest }]}>
-        {props.text}
-        <Show when={props.newest}>
-          <ActivityShine text={props.text} />
-        </Show>
-      </span>
+      <div class="agent-step-failed-header">
+        <span class="agent-step-failed-badge">{t("chat.steps.failedTag")}</span>
+        <span class={["agent-step-text", { "agent-activity-label": props.newest }]}>
+          {props.text}
+          <Show when={props.newest}>
+            <ActivityShine text={props.text} />
+          </Show>
+        </span>
+      </div>
       <Button
         type="button"
         variant="ghost"
@@ -153,7 +185,7 @@ function FailedStep(props: { text: string; error: string | undefined; newest: bo
       </Button>
       <Show when={open()}>
         <pre id={outputId} class="agent-step-error" dir="auto">
-          {props.error}
+          {detail()}
         </pre>
       </Show>
     </div>

@@ -138,6 +138,7 @@ export class ContextCompaction {
   readonly #awaitingPostCompaction = new Set<string>();
   readonly #usageWhileCompacting = new Map<string, NonNullable<AgentContextState["usage"]>>();
   readonly #estimating = new Set<string>();
+  readonly #exactWindowThreads = new Set<string>();
   readonly #durations = new Map<string, number>();
   readonly #changed: () => void;
   readonly #compacted: (threadId: string) => void;
@@ -208,6 +209,7 @@ export class ContextCompaction {
     categories?: AgentContextCategoryUsage[],
   ): void {
     if (!Number.isFinite(usedTokens) || usedTokens < 0 || !Number.isFinite(windowTokens) || windowTokens <= 0) return;
+    if (!estimated) this.#exactWindowThreads.add(threadId);
     const display = this.#display.get(threadId) ?? { usage: null, compaction: null };
     const previous = display.usage;
     display.usage = {
@@ -223,6 +225,10 @@ export class ContextCompaction {
     if (after && display.compaction) display.compaction.afterTokens = usedTokens;
     this.#display.set(threadId, display);
     if (after || JSON.stringify(previous) !== JSON.stringify(display.usage)) this.#scheduleUsageChange();
+  }
+
+  hasExactWindowUsage(threadId: string): boolean {
+    return this.#exactWindowThreads.has(threadId);
   }
 
   #scheduleUsageChange(): void {
@@ -626,6 +632,7 @@ export class ContextCompaction {
     this.#awaitingPostCompaction.delete(threadId);
     this.#usageWhileCompacting.delete(threadId);
     this.#estimating.delete(threadId);
+    this.#exactWindowThreads.delete(threadId);
     this.#cacheExpiry.cancel(threadId);
     if (displayed) this.#emitChanged();
     this.#clearTimer(threadId);
@@ -683,6 +690,7 @@ export class ContextCompaction {
     this.#awaitingPostCompaction.clear();
     this.#usageWhileCompacting.clear();
     this.#estimating.clear();
+    this.#exactWindowThreads.clear();
   }
 
   #stop(agentId: string, threadId: string, client: AgentClient, turnId: string): void {

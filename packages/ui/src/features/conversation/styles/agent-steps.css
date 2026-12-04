@@ -193,11 +193,75 @@
   color: var(--starbot-text-muted);
 }
 
+.agent-steps-failure-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--starbot-space-1);
+  padding: var(--starbot-space-1-5) 0 var(--starbot-space-1);
+}
+
+.agent-steps-failure-jump {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--starbot-space-1-5);
+  border: 1px solid color-mix(in srgb, var(--starbot-danger) 28%, var(--starbot-border));
+  border-radius: var(--starbot-radius-xs);
+  background: color-mix(in srgb, var(--starbot-danger) 8%, transparent);
+  padding: 2px var(--starbot-space-2);
+  color: var(--starbot-danger-text);
+  font-size: var(--starbot-text-sm);
+  cursor: pointer;
+}
+
+.agent-steps-failure-jump:hover {
+  background: color-mix(in srgb, var(--starbot-danger) 14%, transparent);
+}
+
+.agent-steps-failure-jump-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-step[data-failed] {
+  border-radius: var(--starbot-radius-xs);
+  border-inline-start: 2px solid var(--starbot-danger);
+  background: color-mix(in srgb, var(--starbot-danger) 7%, transparent);
+  padding: var(--starbot-space-1) var(--starbot-space-2);
+}
+
+.agent-step[data-failed] .agent-step-icon {
+  color: var(--starbot-danger-text);
+}
+
 .agent-step-failed {
   display: grid;
   min-width: 0;
   flex: 1 1 auto;
   justify-items: start;
+}
+
+.agent-step-failed-header {
+  display: inline-flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--starbot-space-1-5);
+  color: var(--starbot-text-primary);
+}
+
+.agent-step-failed-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  border-radius: var(--starbot-radius-xs);
+  background: color-mix(in srgb, var(--starbot-danger) 18%, transparent);
+  padding: 0 5px;
+  color: var(--starbot-danger-text);
+  font-size: 11px;
+  font-weight: var(--starbot-weight-medium);
+  line-height: 16px;
 }
 
 .agent-step .agent-step-error-toggle {
@@ -208,7 +272,7 @@
   margin-inline-start: calc(-1 * var(--starbot-space-1));
   border-radius: var(--starbot-radius-xs);
   padding: 0 var(--starbot-space-1);
-  color: var(--starbot-text-muted);
+  color: var(--starbot-danger-text);
   font-size: inherit;
   font-weight: var(--starbot-weight-regular);
   line-height: inherit;
@@ -223,7 +287,7 @@
   justify-self: stretch;
   margin: var(--starbot-space-1) 0 0;
   overflow: auto;
-  border: 1px solid var(--starbot-border);
+  border: 1px solid color-mix(in srgb, var(--starbot-danger) 30%, var(--starbot-border));
   border-radius: var(--starbot-radius-xs);
   background: var(--starbot-bg-control);
   padding: var(--starbot-space-1-5) var(--starbot-space-2);

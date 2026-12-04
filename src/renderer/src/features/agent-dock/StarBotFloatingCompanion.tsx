@@ -7,7 +7,7 @@ import type {
   StarBotCompanionInfo,
   StarBotCompanionModelChoice,
 } from "@starbot/contracts/ipc";
-import { Check, FileText, Film, Mic, Send, Sparkles, X } from "@starbot/ui";
+import { Check, FileText, Film, Image as ImageIcon, Mic, Send, Sparkles, X } from "@starbot/ui";
 import type { AgentDockVoice } from "@starbot/ui/features/agent-dock/AgentDock";
 import { AgentAvatar, type ZodiacCuteEmote } from "@starbot/ui/features/agents/AgentAvatar";
 import { playKawaiiCue } from "@starbot/ui/features/agents/starbot-kawaii-audio";
@@ -100,6 +100,51 @@ function formatCompactTokens(n: number): string {
   return String(Math.round(n));
 }
 
+function imageMimeFromName(name: string, fallbackMime: string): string {
+  const mime = fallbackMime.toLowerCase();
+  if (mime.startsWith("image/")) return mime;
+  const ext = name.toLowerCase().split(".").pop() ?? "";
+  switch (ext) {
+    case "jpg":
+    case "jpeg":
+      return "image/jpeg";
+    case "png":
+      return "image/png";
+    case "webp":
+      return "image/webp";
+    case "gif":
+      return "image/gif";
+    case "bmp":
+      return "image/bmp";
+    case "svg":
+      return "image/svg+xml";
+    case "avif":
+      return "image/avif";
+    default:
+      return "application/octet-stream";
+  }
+}
+
+async function createImageThumbDataUrl(bytes: Uint8Array, mimeType: string, name: string): Promise<string | null> {
+  const resolvedMime = imageMimeFromName(name, mimeType);
+  if (!resolvedMime.startsWith("image/") || resolvedMime === "image/heic" || resolvedMime === "image/heif") {
+    return null;
+  }
+  const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
+    type: resolvedMime,
+  });
+  return await new Promise<string | null>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(blob);
+  });
+}
+
+function revokeThumbUrl(url: string | null): void {
+  if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
+}
+
 function formatTimer(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -173,7 +218,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     clearTimeout(replyAutoDismissTimer);
     clearTimeout(thinkingPillTimer);
     for (const item of stagedDrops()) {
-      if (item.thumbUrl) URL.revokeObjectURL(item.thumbUrl);
+      revokeThumbUrl(item.thumbUrl);
     }
   });
 
@@ -804,7 +849,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
   function clearStagedDropsLocal(discardServerDrafts: boolean): void {
     const items = stagedDrops();
     for (const item of items) {
-      if (item.thumbUrl) URL.revokeObjectURL(item.thumbUrl);
+      revokeThumbUrl(item.thumbUrl);
       if (discardServerDrafts) void props.onDiscardAttachment?.(item.draft.id);
     }
     setStagedDrops([]);
@@ -826,10 +871,20 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
 
   function removeStagedDrop(attachmentId: string): void {
     const target = stagedDrops().find((item) => item.draft.id === attachmentId);
-    if (target?.thumbUrl) URL.revokeObjectURL(target.thumbUrl);
+    revokeThumbUrl(target?.thumbUrl ?? null);
     setStagedDrops((prev) => prev.filter((item) => item.draft.id !== attachmentId));
     void props.onDiscardAttachment?.(attachmentId);
     void playKawaiiCue("tap", { subtle: true });
+  }
+
+  function markDropThumbFailed(attachmentId: string): void {
+    setStagedDrops((prev) =>
+      prev.map((item) => {
+        if (item.draft.id !== attachmentId || item.thumbUrl === null) return item;
+        revokeThumbUrl(item.thumbUrl);
+        return { ...item, thumbUrl: null };
+      }),
+    );
   }
 
   function handleFileDragEnter(event: DragEvent): void {
@@ -928,14 +983,20 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
         })),
       );
       const imported = await props.onImportDroppedFiles(payload);
-      const nextItems: StagedDropItem[] = imported.map((draft, idx) => {
-        const srcFile = validFiles[idx];
-        const isImg = fileCategoryOf(draft.name, draft.mimeType) === "image";
-        return {
-          draft,
-          thumbUrl: isImg && srcFile ? URL.createObjectURL(srcFile) : null,
-        };
-      });
+      const nextItems: StagedDropItem[] = await Promise.all(
+        imported.map(async (draft, idx) => {
+          const srcPayload = payload[idx];
+          const isImg = fileCategoryOf(draft.name, draft.mimeType) === "image";
+          const thumbUrl =
+            isImg && srcPayload
+              ? await createImageThumbDataUrl(srcPayload.bytes, draft.mimeType || srcPayload.mimeType, draft.name)
+              : null;
+          return {
+            draft,
+            thumbUrl,
+          };
+        }),
+      );
       setStagedDrops((prev) => [...prev, ...nextItems]);
       requestAnimationFrame(() => dropTextareaRef?.focus());
     } catch (error) {
@@ -1555,23 +1616,37 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                         const cat = fileCategoryOf(item.draft.name, item.draft.mimeType);
                         return (
                           <div class="starbot-drop-file-row" title={item.draft.name}>
-                            <span class={`starbot-drop-file-thumb is-${cat}`}>
+                            <span class={`starbot-drop-file-thumb is-${cat}${item.thumbUrl ? " has-preview" : ""}`}>
                               <Show
                                 when={item.thumbUrl}
                                 fallback={
                                   <Show
-                                    when={cat === "video"}
+                                    when={cat === "image"}
                                     fallback={
-                                      <Show when={cat === "audio"} fallback={<FileText />}>
-                                        <Mic />
+                                      <Show
+                                        when={cat === "video"}
+                                        fallback={
+                                          <Show when={cat === "audio"} fallback={<FileText />}>
+                                            <Mic />
+                                          </Show>
+                                        }
+                                      >
+                                        <Film />
                                       </Show>
                                     }
                                   >
-                                    <Film />
+                                    <ImageIcon />
                                   </Show>
                                 }
                               >
-                                {(url) => <img src={url()} alt={item.draft.name} />}
+                                {(url) => (
+                                  <img
+                                    src={url()}
+                                    alt=""
+                                    draggable={false}
+                                    onError={() => markDropThumbFailed(item.draft.id)}
+                                  />
+                                )}
                               </Show>
                             </span>
                             <span class="starbot-drop-file-meta">
@@ -1617,7 +1692,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                     class="starbot-drop-textarea"
                     rows={3}
                     value={dropPromptText()}
-                    placeholder="输入想让它执行的任务，或点下方语音转写（可继续拖入更多文件）…"
+                    placeholder="输入要求，或点语音转写…"
                     onInput={(e) => setDropPromptText(e.currentTarget.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
