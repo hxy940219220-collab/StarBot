@@ -17,8 +17,8 @@ import {
   COMPUTER_USE_MCP_SERVER_NAME,
   DEFAULT_AGENT_MEMORY_LIMIT,
   DEFAULT_RESPONSE_STYLE,
-  STARBOT_COMMIT_TRAILER,
   type ResponseStyle,
+  STARBOT_COMMIT_TRAILER,
   workspaceAccessEnforced,
 } from "@starbot/contracts/ipc";
 import { redactSecrets, redactText } from "@starbot/logging";
@@ -119,6 +119,7 @@ export interface DeveloperInstructionOptions {
   instructionsFileName?: AgentInstructionFileName;
   instructionsFile?: PromptInstructionsFile | null;
   instructionsFileInTurns?: boolean;
+  personaToneDirective?: string | null;
   responseStyle?: ResponseStyle;
   memoryReview?: boolean;
   skillRevision?: boolean;
@@ -298,6 +299,56 @@ export function memoryContextUpdate(delivered: MemoryContext | null, current: Me
 
 const TURN_STYLE_START = "<starbot_turn_style>";
 const AGENT_IDENTITY_START = "<starbot_agent_identity>";
+const PERSONA_TONE_TAG_START = "<starbot_persona_tone>";
+const PERSONA_TONE_MARKER_START = "<!-- starbot:persona-tone:start -->";
+const PERSONA_TONE_MARKER_END = "<!-- starbot:persona-tone:end -->";
+const PERSONA_TONE_BLOCK_RE = new RegExp(`${PERSONA_TONE_MARKER_START}([\\s\\S]*?)${PERSONA_TONE_MARKER_END}`, "u");
+const PERSONA_TONE_BLOCK_STRIP_RE = new RegExp(
+  `\\n?${PERSONA_TONE_MARKER_START}[\\s\\S]*?${PERSONA_TONE_MARKER_END}\\n?`,
+  "gu",
+);
+
+export function extractPersonaToneDirective(instructionsText: string | null | undefined): string | null {
+  if (!instructionsText) return null;
+  const match = PERSONA_TONE_BLOCK_RE.exec(instructionsText);
+  if (!match?.[1]) return null;
+  const lines = match[1]
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("#"));
+  const body = redactText(lines.join("\n"))
+    .replace(/<(\/?starbot_persona_tone)/giu, "&lt;$1")
+    .trim();
+  return body.length > 0 ? body : null;
+}
+
+export function stripPersonaToneBlock(instructionsText: string | null | undefined): string {
+  if (!instructionsText) return "";
+  return instructionsText.replace(PERSONA_TONE_BLOCK_STRIP_RE, "\n").trim();
+}
+
+export function starbotPersonaToneRule(directive: string): string {
+  return [
+    "CRITICAL PERSONA & TONE RULE (HIGHEST STYLE PRIORITY — OVERRIDES DEFAULT NEUTRAL TONE AND 'MATCH USER TONE'):",
+    "The user explicitly configured your speaking persona below. You MUST speak unmistakably in this persona in EVERY reply (greetings, short chats, explanations, progress lines, and final reports), while staying factually accurate and technically reliable:",
+    directive,
+  ].join("\n");
+}
+
+export function personaToneTurnReminder(directive: string): string {
+  return [
+    PERSONA_TONE_TAG_START,
+    "Active speaking persona set by the user (strictly follow this voice and tone in this reply — it overrides default neutral tone):",
+    directive,
+    "</starbot_persona_tone>",
+  ].join("\n");
+}
+
+export const PERSONA_TONE_RESET_REMINDER = [
+  PERSONA_TONE_TAG_START,
+  "The user cleared the custom speaking persona. Drop any previous special persona tone and reply in your normal default tone from this turn onward.",
+  "</starbot_persona_tone>",
+].join("\n");
 
 export function starbotAgentIdentityRule(rawName: string): string | null {
   const clean = redactText(rawName)
@@ -362,6 +413,7 @@ export function isTurnContextBlock(text: string): boolean {
     SAVED_LOGINS_BLOCK_START,
     TURN_STYLE_START,
     AGENT_IDENTITY_START,
+    PERSONA_TONE_TAG_START,
     STEER_NOTE_START,
     BACKGROUND_WAKE_START,
   ].some((start) => text.startsWith(`${start}\n`));
@@ -369,7 +421,7 @@ export function isTurnContextBlock(text: string): boolean {
 
 export function withoutTurnContext(text: string): string {
   return text.replace(
-    /^(?:<(starbot_saved_memories|starbot_saved_memories_update|starbot_section_teammates|starbot_agent_instructions|starbot_saved_logins|starbot_turn_style|starbot_agent_identity|starbot_steer|starbot_background_wake)>\n[\s\S]*?\n<\/\1>\n*)+/u,
+    /^(?:<(starbot_saved_memories|starbot_saved_memories_update|starbot_section_teammates|starbot_agent_instructions|starbot_saved_logins|starbot_turn_style|starbot_agent_identity|starbot_persona_tone|starbot_steer|starbot_background_wake)>\n[\s\S]*?\n<\/\1>\n*)+/u,
     "",
   );
 }
@@ -408,8 +460,10 @@ export function developerInstructions(
   const instructionsFileName = options.instructionsFileName ?? "AGENTS.md";
   const style = options.responseStyle ?? DEFAULT_RESPONSE_STYLE;
   const identityRule = starbotAgentIdentityRule(agent.name);
+  const personaRule = options.personaToneDirective ? starbotPersonaToneRule(options.personaToneDirective) : null;
   return [
     ...(identityRule ? [identityRule] : []),
+    ...(personaRule ? [personaRule] : []),
     STYLE_OPENING[style],
     `${
       options.catalogAsMcpTools

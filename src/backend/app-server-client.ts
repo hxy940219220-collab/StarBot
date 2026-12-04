@@ -917,6 +917,7 @@ function withoutTurnContextParams(params: unknown): DynamicRecord {
   if (!isRecord(params)) return {};
   const {
     agentCustomName: _agentName,
+    personaToneDirective: _personaTone,
     memoryContext: _memories,
     sectionTeammates: _section,
     savedLogins: _logins,

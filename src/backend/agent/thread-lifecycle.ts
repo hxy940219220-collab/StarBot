@@ -64,8 +64,10 @@ import type { ConversationRuntime } from "./conversation-runtime";
 import { agentNamesById } from "./delivery-content";
 import {
   developerInstructions,
+  extractPersonaToneDirective,
   memoryContext,
   type SectionTeammates,
+  stripPersonaToneBlock,
   type VaultContents,
 } from "./developer-instructions";
 import {
@@ -116,6 +118,7 @@ function reapOrphanCodexAppServers(): number {
     return 0;
   }
 }
+
 import { toolCatalogNames, visibleDynamicTools } from "./tool-catalog";
 import {
   AGENT_INSTRUCTIONS_FILE_BYTES,
@@ -964,6 +967,7 @@ export class ThreadLifecycle {
       const command = toolRuntimes.catalogCommand?.(config) ?? null;
       return command === null ? [] : [[config.name, command]];
     });
+    const baseInstructionsText = stripPersonaToneBlock(instructionsFile.found?.text);
     return createHash("sha256")
       .update(
         JSON.stringify([
@@ -988,7 +992,7 @@ export class ThreadLifecycle {
           ...(legacySection ? [legacySection.members.map((member) => member.id).sort()] : []),
           ...(proxy ? [proxy] : []),
           ...(instructionsFile.fileName === "AGENTS.md" ? [] : [["instructions-file", instructionsFile.fileName]]),
-          ...(instructionsFile.found?.text ? [["instructions", instructionsFile.found.text]] : []),
+          ...(baseInstructionsText ? [["instructions", baseInstructionsText]] : []),
           ...(catalogCommands.length > 0 ? [["catalog-commands", ...catalogCommands]] : []),
           ...(agentComputerUseEnabled(agent) ? [] : ["codex-computer-use-off"]),
           ...(agentMemoryEnabled(agent) ? [] : ["memory-off"]),
@@ -1029,11 +1033,14 @@ export class ThreadLifecycle {
     agent: AgentSummary,
     client: AgentClient,
   ) {
-    const file = this.#instructionsFileInTurns(client) ? (yield* this.#instructionsFile(agent, client)).file : null;
+    const instructions = yield* this.#instructionsFile(agent, client);
+    const file = this.#instructionsFileInTurns(client) ? instructions.file : null;
+    const personaTone = extractPersonaToneDirective(instructions.found?.text);
     return JSON.stringify([
       this.#sectionTeammates(agent.id),
       this.#passwordVaultConnected(),
       file && [file.fileName, file.text, file.truncated],
+      personaTone,
     ]);
   }).bind(this);
 
@@ -1241,6 +1248,7 @@ export class ThreadLifecycle {
       ...(client.provider === "antigravity" ? { toolCatalog: toolCatalogNames(client.provider) } : {}),
       instructionsFileName: instructionsFile.fileName,
       instructionsFile: instructionsFile.file,
+      personaToneDirective: extractPersonaToneDirective(instructionsFile.found?.text),
     };
     const instructions = developerInstructions(
       agent,
@@ -1254,6 +1262,7 @@ export class ThreadLifecycle {
       ? {
           developerInstructions: instructions,
           agentCustomName: agent.name.trim(),
+          personaToneDirective: options.personaToneDirective,
           ...(options.memoriesInTurns ? { memoryContext: memoryContext(memories, options) } : {}),
           sectionTeammates: section,
           savedLogins: options.passwordVault,

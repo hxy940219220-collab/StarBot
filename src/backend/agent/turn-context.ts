@@ -8,6 +8,8 @@ import {
   type MemoryContext,
   memoryContextUpdate,
   NATURAL_TURN_REMINDER,
+  PERSONA_TONE_RESET_REMINDER,
+  personaToneTurnReminder,
   type SectionTeammates,
   savedLoginsUpdate,
   sectionTeammatesUpdate,
@@ -25,6 +27,7 @@ export class TurnContext {
   >();
   readonly #savedLogins = new Map<string, { current: boolean; delivered: boolean | undefined }>();
   readonly #agentNames = new Map<string, { current: string; delivered: string | null }>();
+  readonly #personaTones = new Map<string, { current: string | null; delivered: string | null | undefined }>();
   readonly #styleReminders = new Set<string>();
   readonly #memoryOff = new Set<string>();
 
@@ -37,6 +40,15 @@ export class TurnContext {
     }
     if (isDynamicRecord(params) && params.turnStyleReminder === true) this.#styleReminders.add(threadId);
     else this.#styleReminders.delete(threadId);
+    if (isDynamicRecord(params) && "personaToneDirective" in params) {
+      const directive =
+        isString(params.personaToneDirective) && params.personaToneDirective.trim()
+          ? params.personaToneDirective.trim()
+          : null;
+      const known = this.#personaTones.get(threadId);
+      if (known) known.current = directive;
+      else this.#personaTones.set(threadId, { current: directive, delivered: resume ? undefined : null });
+    }
     const current = readMemoryContext(params);
     if (current) {
       const memory = this.#memories.get(threadId);
@@ -72,6 +84,13 @@ export class TurnContext {
     const file = this.#instructionsFiles.get(threadId);
     const logins = this.#savedLogins.get(threadId);
     const agentName = this.#agentNames.get(threadId);
+    const personaTone = this.#personaTones.get(threadId);
+    const personaBlock =
+      personaTone?.current != null
+        ? personaToneTurnReminder(personaTone.current)
+        : personaTone && personaTone.delivered != null
+          ? PERSONA_TONE_RESET_REMINDER
+          : null;
     const blocks = command
       ? []
       : [
@@ -82,8 +101,10 @@ export class TurnContext {
           file ? instructionsFileUpdate(file.delivered, file.current) : null,
           logins ? savedLoginsUpdate(logins.delivered, logins.current) : null,
           this.#styleReminders.has(threadId) ? NATURAL_TURN_REMINDER : null,
+          personaBlock,
         ].filter((block): block is string => block !== null);
     if (agentName && !command) agentName.delivered = agentName.current;
+    if (personaTone && !command) personaTone.delivered = personaTone.current;
     if (memory) memory.delivered = command ? null : memory.current;
     if (!command) this.#memoryOff.delete(threadId);
     if (teammates) teammates.delivered = command ? undefined : teammates.current;
@@ -103,10 +124,13 @@ export class TurnContext {
     if (file) file.delivered = undefined;
     const logins = this.#savedLogins.get(threadId);
     if (logins) logins.delivered = undefined;
+    const personaTone = this.#personaTones.get(threadId);
+    if (personaTone) personaTone.delivered = undefined;
   }
 
   forget(threadId: string): void {
     this.#agentNames.delete(threadId);
+    this.#personaTones.delete(threadId);
     this.#memories.delete(threadId);
     this.#teammates.delete(threadId);
     this.#instructionsFiles.delete(threadId);
