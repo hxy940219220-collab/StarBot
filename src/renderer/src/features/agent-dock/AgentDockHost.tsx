@@ -93,6 +93,7 @@ import {
   useAgentDockPreference,
 } from "./agent-dock-preference";
 import { createAgentDockVoice } from "./agent-dock-voice";
+import { isCompanionVoiceMuted } from "./companion-voice-mute";
 import { StarBotFloatingCompanion } from "./StarBotFloatingCompanion";
 
 export function useAgentDockPlacement(): () => AgentDockPlacement | null {
@@ -167,7 +168,7 @@ export function AgentDockHost() {
     return agentDockPort().agentDock.onAction((action) => {
       if (action.type === "toggle") {
         const nextShown = !preference().shown;
-        void playKawaiiCue("drawer-open", { subtle: true });
+        if (!isCompanionVoiceMuted()) void playKawaiiCue("drawer-open", { subtle: true });
         setAgentDockPreference({ shown: nextShown });
       } else if (action.type === "hide") {
         setAgentDockPreference({ shown: false });

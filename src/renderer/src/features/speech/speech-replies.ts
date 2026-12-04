@@ -9,6 +9,7 @@ import { speechTextFromMarkdown } from "@starbot/contracts/speech-text";
 import { toast } from "@starbot/ui";
 import { currentText } from "@starbot/ui/text";
 import { desktopAnalytics } from "../../analytics";
+import { isCompanionVoiceMuted, onCompanionVoiceMuted } from "../agent-dock/companion-voice-mute";
 import { followSpeechModel, speechModelFindsLanguage } from "./speech-model";
 import {
   loadRecording,
@@ -64,6 +65,9 @@ let readings: Promise<void> = Promise.resolve();
 let readingsGeneration = 0;
 const waitingReadings: UpcomingReading[] = [];
 const readUpdates = new Map<string, { turnId: string; ids: Set<string> }>();
+onCompanionVoiceMuted(() => {
+  stopSpokenReply();
+});
 
 function afterReadings(read: () => Promise<void>): Promise<void> {
   const own = readingsGeneration;
@@ -189,6 +193,7 @@ function replyEndedUnlessDropped(agent: SpeechAgent): () => void {
 }
 
 export function readDictatedReplies(event: AgentEvent, serverId: string): void {
+  if (isCompanionVoiceMuted()) return;
   if (event.type === "conversation") {
     readProgressUpdates(event.snapshot.messages, { serverId, agentId: event.snapshot.agentId });
     return;
@@ -399,6 +404,7 @@ async function speak(
   trigger: SpeechTrigger,
   prepared?: UpcomingReading,
 ): Promise<void> {
+  if (trigger !== "read_aloud" && isCompanionVoiceMuted()) return;
   const own = { serverId: source.serverId, agentId: source.agentId };
   const analytics = desktopAnalytics.scope();
   try {

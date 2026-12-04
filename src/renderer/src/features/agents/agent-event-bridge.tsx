@@ -26,6 +26,7 @@ import { queueAfterTurnCompleted } from "../../queue-reconciliation";
 import { useTurns } from "../../turns";
 import { useUiErrors } from "../../ui-errors";
 import { useAuth } from "../account/account-context";
+import { isCompanionVoiceMuted } from "../agent-dock/companion-voice-mute";
 import { useAgentTasks } from "../agent-tasks/agent-tasks-context";
 import { useBrowserTabs } from "../browser/browser-context";
 import { useChannels } from "../channels/channels-context";
@@ -633,8 +634,10 @@ export function AgentEventBridge() {
       flush(() => handleAgentEvent(event));
       if (event.type === "runtime-snapshot") snapshotReceived = true;
       if (platform.chatWindow) return;
-      playAgentEventSound(event);
-      readDictatedReplies(event, activeServerId());
+      if (!isCompanionVoiceMuted()) {
+        playAgentEventSound(event);
+        readDictatedReplies(event, activeServerId());
+      }
     });
     void agentsPort()
       .agent.getRuntimeSnapshot()

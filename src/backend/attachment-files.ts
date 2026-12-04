@@ -756,6 +756,14 @@ const heifSafeFileMimeType = Effect.fn("Attachments.heifSafeFileMimeType")(funct
   return heifSafeMimeType(name, header);
 });
 
+const LEGACY_ATTACHMENT_SCHEME_PATTERN =
+  /^openbot-(attachment|remote-attachment|visual|remote-visual|avatar|remote-avatar):/iu;
+
+export function normalizeAttachmentPreviewUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  return url.replace(LEGACY_ATTACHMENT_SCHEME_PATTERN, "starbot-$1:");
+}
+
 function attachmentPreviewUrl(id: string): string {
   return `starbot-attachment://file/${id}`;
 }
@@ -767,7 +775,7 @@ export function toAttachmentSummary(attachment: StoredAttachment): AttachmentSum
     name: attachment.name,
     size: attachment.size,
     ...metadata,
-    previewUrl: attachment.previewUrl ?? null,
+    previewUrl: normalizeAttachmentPreviewUrl(attachment.previewUrl),
   };
 }
 

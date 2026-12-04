@@ -18,6 +18,7 @@ import {
 import { isOneOf } from "@starbot/contracts/runtime-values";
 import { sourceText } from "@starbot/i18n/source";
 import { Effect, Exit, Fiber, Result, Scope, Semaphore } from "effect";
+import { normalizeAttachmentPreviewUrl } from "./attachment-files";
 import {
   type StoragePlacement,
   type StorageThread,
@@ -388,6 +389,7 @@ export class StorageUsageScanner {
     const owner = file.stored.source === "generated" ? workflowFiles.get(file.stored.attachment.id) : undefined;
     return {
       ...file.stored.attachment,
+      previewUrl: normalizeAttachmentPreviewUrl(file.stored.attachment.previewUrl),
       source: file.stored.source,
       agentId: wireId(file.agentId),
       conversation:

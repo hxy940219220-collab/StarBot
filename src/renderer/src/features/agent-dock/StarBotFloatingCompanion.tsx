@@ -7,12 +7,22 @@ import type {
   StarBotCompanionInfo,
   StarBotCompanionModelChoice,
 } from "@starbot/contracts/ipc";
-import { Check, FileText, Film, Image as ImageIcon, Mic, Send, Sparkles, X } from "@starbot/ui";
+import { Check, FileText, Film, Image as ImageIcon, Mic, Send, Sparkles, Volume2, VolumeX, X } from "@starbot/ui";
 import type { AgentDockVoice } from "@starbot/ui/features/agent-dock/AgentDock";
 import { AgentAvatar, type ZodiacCuteEmote } from "@starbot/ui/features/agents/AgentAvatar";
-import { playKawaiiCue } from "@starbot/ui/features/agents/starbot-kawaii-audio";
+import {
+  type KawaiiCue,
+  type KawaiiCueOptions,
+  playKawaiiCue as playRawKawaiiCue,
+} from "@starbot/ui/features/agents/starbot-kawaii-audio";
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { isCompanionVoiceMuted, toggleCompanionVoiceMuted } from "./companion-voice-mute";
 import "./starbot-floating-companion.css";
+
+function playCompanionCue(cue: KawaiiCue, options?: KawaiiCueOptions): void {
+  if (isCompanionVoiceMuted()) return;
+  void playRawKawaiiCue(cue, options);
+}
 
 export type CompanionSubPanel = "bots" | "models" | "usage" | "context" | "drop-compose" | null;
 
@@ -241,7 +251,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     clearTimeout(celebrateBurstTimer);
     clearTimeout(celebrateEndTimer);
     setCelebratePhase("burst");
-    void playKawaiiCue("mascot-happy", { subtle: true });
+    playCompanionCue("mascot-happy", { subtle: true });
     celebrateBurstTimer = setTimeout(() => {
       setCelebratePhase("starry");
     }, 2_400);
@@ -423,7 +433,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     () => currentDockedEdge(),
     (edge, prev) => {
       if (draggingNow() && edge !== null && prev === null) {
-        void playKawaiiCue("tap", { subtle: true });
+        playCompanionCue("tap", { subtle: true });
       }
     },
   );
@@ -650,19 +660,21 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     const asinDeg = (v: number) => (Math.asin(Math.max(-1, Math.min(1, v))) * 180) / Math.PI;
     const angleLower = leftSide ? 180 - asinDeg(maxSin) : asinDeg(minSin);
     const angleUpper = leftSide ? 180 - asinDeg(minSin) : asinDeg(maxSin);
-    const availableSpan = Math.max(72, angleUpper - angleLower);
-    const step = Math.min(baseStep, Math.max(24, availableSpan / 3));
-    const halfSpan = step * 1.5;
+    const availableSpan = Math.max(88, angleUpper - angleLower);
+    const step = Math.min(baseStep, Math.max(22, availableSpan / 4));
+    const halfSpan = step * 2;
     const centerDeg = Math.min(angleUpper - halfSpan, Math.max(angleLower + halfSpan, desiredCenter));
 
     const anglesDeg = leftSide
-      ? [centerDeg - step * 1.5, centerDeg - step * 0.5, centerDeg + step * 0.5, centerDeg + step * 1.5]
-      : [centerDeg + step * 1.5, centerDeg + step * 0.5, centerDeg - step * 0.5, centerDeg - step * 1.5];
+      ? [centerDeg - step * 2, centerDeg - step, centerDeg, centerDeg + step, centerDeg + step * 2]
+      : [centerDeg + step * 2, centerDeg + step, centerDeg, centerDeg - step, centerDeg - step * 2];
+    const muted = isCompanionVoiceMuted();
     const specs = [
       { id: "bots" as const, label: "切换星友", delayMs: 0 },
-      { id: "voice" as const, label: isRecording() ? "点击结束并发送" : "录音快聊", delayMs: 36 },
-      { id: "models" as const, label: "切换模型", delayMs: 72 },
-      { id: "usage" as const, label: "模型与上下文用量", delayMs: 108 },
+      { id: "voice" as const, label: isRecording() ? "点击结束并发送" : "录音快聊", delayMs: 32 },
+      { id: "models" as const, label: "切换模型", delayMs: 64 },
+      { id: "usage" as const, label: "模型与上下文用量", delayMs: 96 },
+      { id: "mute" as const, label: muted ? "语音播报已关 · 点击开启" : "关闭语音播报", delayMs: 128 },
     ];
     return specs.map((spec, idx) => {
       const deg = anglesDeg[idx] ?? 180;
@@ -681,7 +693,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     const wasOpen = arcVisible();
     setHovered(true);
     if (!wasOpen) {
-      void playKawaiiCue("orbital-bloom", { subtle: true });
+      playCompanionCue("orbital-bloom", { subtle: true });
     }
   }
 
@@ -782,7 +794,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
         if (dragShakeFlips >= 3) {
           dragShakeFlips = 0;
           setDragDizzy(true);
-          void playKawaiiCue("mascot-dizzy", { subtle: true });
+          playCompanionCue("mascot-dizzy", { subtle: true });
           clearTimeout(dizzyTimer);
           dizzyTimer = setTimeout(() => setDragDizzy(false), 2_200);
         }
@@ -832,12 +844,12 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
       return;
     }
     if (activePanel() !== null) {
-      void playKawaiiCue("drawer-close", { subtle: true });
+      playCompanionCue("drawer-close", { subtle: true });
       setActivePanel(null);
     } else {
       const opening = !hovered();
       setHovered(opening);
-      void playKawaiiCue(opening ? "orbital-bloom" : "drawer-close", { subtle: true });
+      playCompanionCue(opening ? "orbital-bloom" : "drawer-close", { subtle: true });
     }
   }
 
@@ -866,7 +878,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     setDropStaging(false);
     setDropSending(false);
     setActivePanel(null);
-    void playKawaiiCue("drawer-close", { subtle: true });
+    playCompanionCue("drawer-close", { subtle: true });
   }
 
   function removeStagedDrop(attachmentId: string): void {
@@ -874,7 +886,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     revokeThumbUrl(target?.thumbUrl ?? null);
     setStagedDrops((prev) => prev.filter((item) => item.draft.id !== attachmentId));
     void props.onDiscardAttachment?.(attachmentId);
-    void playKawaiiCue("tap", { subtle: true });
+    playCompanionCue("tap", { subtle: true });
   }
 
   function markDropThumbFailed(attachmentId: string): void {
@@ -939,9 +951,9 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
       setDropTargetBotId(bot.agent.id);
       setDropError(null);
       setActivePanel("drop-compose");
-      void playKawaiiCue("drawer-open", { subtle: true });
+      playCompanionCue("drawer-open", { subtle: true });
     } else {
-      void playKawaiiCue("tap", { subtle: true });
+      playCompanionCue("tap", { subtle: true });
     }
 
     if (rawFiles.length === 0 && plainText) {
@@ -1010,7 +1022,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     const bot = dropTargetBot();
     if (!bot) return;
     if (props.voice.phase === "recording") {
-      void playKawaiiCue("tap", { subtle: true });
+      playCompanionCue("tap", { subtle: true });
       props.voice.onSend();
       return;
     }
@@ -1019,7 +1031,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
       setDropVoiceActive(false);
       return;
     }
-    void playKawaiiCue("tap", { subtle: true });
+    playCompanionCue("tap", { subtle: true });
     setDropError(null);
     setDropVoiceActive(true);
     const basePrompt = dropPromptText().trim();
@@ -1071,7 +1083,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
       setBaselineReplyId(bot.latestReplyId);
       setDismissedReplyKey(null);
       await props.onSendVoiceText(bot.agent.id, text, draftIds, drafts);
-      void playKawaiiCue("message-send", { subtle: true });
+      playCompanionCue("message-send", { subtle: true });
       clearStagedDropsLocal(false);
       setDropPromptText("");
       setActivePanel(null);
@@ -1090,7 +1102,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     setActivePanel(null);
     if (props.voice.phase === "recording") {
       // Stop recording -> auto transcribe & send directly to bot!
-      void playKawaiiCue("message-send", { subtle: true });
+      playCompanionCue("message-send", { subtle: true });
       setWaitingReplyForBotId(bot.agent.id);
       setBaselineReplyId(bot.latestReplyId);
       setDismissedReplyKey(null);
@@ -1101,7 +1113,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
       props.voice.onCancel();
       return;
     }
-    void playKawaiiCue("tap", { subtle: true });
+    playCompanionCue("tap", { subtle: true });
     setVoiceDraftText("");
     setVoiceError(null);
     const targetBotId = bot.agent.id;
@@ -1128,12 +1140,21 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
     });
   }
 
-  function handleArcClick(id: "bots" | "voice" | "models" | "usage"): void {
+  function handleToggleVoiceMute(): void {
+    const nextMuted = toggleCompanionVoiceMuted();
+    if (!nextMuted) playCompanionCue("toggle-on", { subtle: true });
+  }
+
+  function handleArcClick(id: "bots" | "voice" | "models" | "usage" | "mute"): void {
     if (id === "voice") {
       handleToggleVoice();
       return;
     }
-    void playKawaiiCue("drawer-open", { subtle: true });
+    if (id === "mute") {
+      handleToggleVoiceMute();
+      return;
+    }
+    playCompanionCue("drawer-open", { subtle: true });
     setActivePanel((prev) => (prev === id ? null : id));
   }
 
@@ -1203,12 +1224,14 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                 <For each={orbitalButtons()}>
                   {(btn) => {
                     const selected = () =>
-                      (btn.id === "voice" && isRecording()) || (btn.id !== "voice" && activePanel() === btn.id);
+                      (btn.id === "voice" && isRecording()) ||
+                      (btn.id === "mute" && isCompanionVoiceMuted()) ||
+                      (btn.id !== "voice" && btn.id !== "mute" && activePanel() === btn.id);
                     return (
                       <button
                         type="button"
                         data-companion-hit="true"
-                        class={`starbot-arc-btn is-${btn.id}${selected() ? " is-active" : ""}`}
+                        class={`starbot-arc-btn is-${btn.id}${selected() ? " is-active" : ""}${btn.id === "mute" && isCompanionVoiceMuted() ? " is-muted" : ""}`}
                         style={{
                           "--arc-x": `${btn.tx}px`,
                           "--arc-y": `${btn.ty}px`,
@@ -1251,6 +1274,11 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                             <path d="M6 20v-6" />
                           </svg>
                         </Show>
+                        <Show when={btn.id === "mute"}>
+                          <Show when={isCompanionVoiceMuted()} fallback={<Volume2 aria-hidden="true" />}>
+                            <VolumeX aria-hidden="true" />
+                          </Show>
+                        </Show>
                         <span class="starbot-arc-tooltip">{btn.label}</span>
                       </button>
                     );
@@ -1281,7 +1309,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                             type="button"
                             class={`starbot-companion-row${isCur() ? " is-current" : ""}`}
                             onClick={() => {
-                              void playKawaiiCue("tab-switch", { subtle: true });
+                              playCompanionCue("tab-switch", { subtle: true });
                               props.onSelectBot(item.agent.id);
                               setActivePanel(null);
                             }}
@@ -1327,7 +1355,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                       aria-selected={modelSourceTab() === "local"}
                       class={`starbot-model-source-tab${modelSourceTab() === "local" ? " is-active" : ""}`}
                       onClick={() => {
-                        void playKawaiiCue("tab-switch", { subtle: true });
+                        playCompanionCue("tab-switch", { subtle: true });
                         setModelSourceTab("local");
                         setSelectedProviderLabel(groupedBySource().local[0]?.key ?? null);
                       }}
@@ -1341,7 +1369,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                       aria-selected={modelSourceTab() === "api"}
                       class={`starbot-model-source-tab${modelSourceTab() === "api" ? " is-active" : ""}`}
                       onClick={() => {
-                        void playKawaiiCue("tab-switch", { subtle: true });
+                        playCompanionCue("tab-switch", { subtle: true });
                         setModelSourceTab("api");
                         setSelectedProviderLabel(groupedBySource().api[0]?.key ?? null);
                       }}
@@ -1363,7 +1391,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                               type="button"
                               class={`starbot-provider-chip${isSelected() ? " is-active" : ""}${hasBotModel() ? " has-current" : ""}`}
                               onClick={() => {
-                                void playKawaiiCue("tap", { subtle: true });
+                                playCompanionCue("tap", { subtle: true });
                                 setSelectedProviderLabel(group.key);
                               }}
                             >
@@ -1396,7 +1424,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                                   type="button"
                                   class={`starbot-companion-row is-model-row${isCur() ? " is-current" : ""}`}
                                   onClick={() => {
-                                    void playKawaiiCue("tab-switch", { subtle: true });
+                                    playCompanionCue("tab-switch", { subtle: true });
                                     props.onSwitchModel(bot().agent.id, choice.provider, choice.model);
                                     setActivePanel(null);
                                   }}
@@ -1523,7 +1551,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                           type="button"
                           class={`starbot-context-preset${Math.abs(localSizePercent() - preset.pct) <= 3 ? " is-active" : ""}`}
                           onClick={() => {
-                            void playKawaiiCue("tap", { subtle: true });
+                            playCompanionCue("tap", { subtle: true });
                             applySizePercent(preset.pct);
                           }}
                         >
@@ -1535,9 +1563,21 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                   <div class="starbot-context-actions">
                     <button
                       type="button"
+                      class={`starbot-context-action is-voice-toggle${isCompanionVoiceMuted() ? " is-muted" : ""}`}
+                      onClick={() => {
+                        handleToggleVoiceMute();
+                      }}
+                    >
+                      <Show when={isCompanionVoiceMuted()} fallback={<Volume2 aria-hidden="true" />}>
+                        <VolumeX aria-hidden="true" />
+                      </Show>
+                      <span>{isCompanionVoiceMuted() ? "语音播报：已关闭（点击开启）" : "关闭语音播报"}</span>
+                    </button>
+                    <button
+                      type="button"
                       class="starbot-context-action"
                       onClick={() => {
-                        void playKawaiiCue("tab-switch", { subtle: true });
+                        playCompanionCue("tab-switch", { subtle: true });
                         setActivePanel(null);
                         props.onStarBotChat(bot().agent.id);
                       }}
@@ -1551,7 +1591,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                         onClick={() => {
                           setActivePanel(null);
                           setHovered(false);
-                          void playKawaiiCue("drawer-close", { subtle: true });
+                          playCompanionCue("drawer-close", { subtle: true });
                           props.onHide?.();
                         }}
                       >
@@ -1597,7 +1637,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                               type="button"
                               class={`starbot-drop-bot-chip${selected() ? " is-active" : ""}`}
                               onClick={() => {
-                                void playKawaiiCue("tap", { subtle: true });
+                                playCompanionCue("tap", { subtle: true });
                                 setDropTargetBotId(item.agent.id);
                               }}
                             >
@@ -1807,7 +1847,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                   data-companion-hit="true"
                   title="点击查看实时对话进度"
                   onClick={() => {
-                    void playKawaiiCue("tab-switch", { subtle: true });
+                    playCompanionCue("tab-switch", { subtle: true });
                     props.onStarBotChat(bot().agent.id);
                   }}
                   onKeyDown={(e) => {
@@ -1849,7 +1889,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                       if (!reply().streaming) scheduleReplyAutoDismiss();
                     }}
                     onClick={() => {
-                      void playKawaiiCue("tab-switch", { subtle: true });
+                      playCompanionCue("tab-switch", { subtle: true });
                       if (reply().replyId) {
                         setDismissedReplyKey(`${reply().agentId}:${reply().replyId}`);
                       }
@@ -1883,21 +1923,37 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                           <span>思考已完成，已发送到对话</span>
                         </Show>
                       </span>
-                      <button
-                        type="button"
-                        class="starbot-companion-reply-dismiss"
-                        aria-label="收起提示"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (reply().replyId) {
-                            setDismissedReplyKey(`${reply().agentId}:${reply().replyId}`);
-                          }
-                          setWaitingReplyForBotId(null);
-                          setShownReply(null);
-                        }}
-                      >
-                        <X />
-                      </button>
+                      <div class="starbot-companion-reply-head-actions">
+                        <button
+                          type="button"
+                          class={`starbot-companion-reply-dismiss${isCompanionVoiceMuted() ? " is-muted" : ""}`}
+                          title={isCompanionVoiceMuted() ? "语音播报已关闭 · 点击开启" : "关闭语音播报"}
+                          aria-label={isCompanionVoiceMuted() ? "开启语音播报" : "关闭语音播报"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleVoiceMute();
+                          }}
+                        >
+                          <Show when={isCompanionVoiceMuted()} fallback={<Volume2 aria-hidden="true" />}>
+                            <VolumeX aria-hidden="true" />
+                          </Show>
+                        </button>
+                        <button
+                          type="button"
+                          class="starbot-companion-reply-dismiss"
+                          aria-label="收起提示"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (reply().replyId) {
+                              setDismissedReplyKey(`${reply().agentId}:${reply().replyId}`);
+                            }
+                            setWaitingReplyForBotId(null);
+                            setShownReply(null);
+                          }}
+                        >
+                          <X />
+                        </button>
+                      </div>
                     </div>
                     <p class="starbot-companion-reply-body">{reply().text}</p>
                     <div class="starbot-companion-reply-foot">
@@ -1935,7 +1991,7 @@ export function StarBotFloatingCompanion(props: StarBotFloatingCompanionProps) {
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  void playKawaiiCue("drawer-open", { subtle: true });
+                  playCompanionCue("drawer-open", { subtle: true });
                   setActivePanel((prev) => (prev === "context" ? null : "context"));
                 }}
                 title={
