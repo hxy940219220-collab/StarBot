@@ -256,29 +256,6 @@ export function ConversationTimeline() {
         toggleReadAloud({ serverId: props.server?.id ?? "local", agentId, messageId: message.id }, message.body),
     };
   };
-  // Quietly pre-synthesize the first short clause of the latest completed assistant reply so clicking 🔊 starts immediately
-  let lastAutoPrefetchedId: string | null = null;
-  createEffect(
-    () => {
-      if (props.runtime || !isNativeTtsSupported()) return null;
-      const msgs = props.messages;
-      for (let i = msgs.length - 1; i >= 0; i -= 1) {
-        const m = msgs[i];
-        if (m?.author !== "agent") continue;
-        if (m.streaming || !m.body.trim()) return null;
-        return { id: m.id, body: m.body };
-      }
-      return null;
-    },
-    (latest) => {
-      if (!latest || latest.id === lastAutoPrefetchedId) return;
-      lastAutoPrefetchedId = latest.id;
-      const timer = window.setTimeout(() => {
-        if (nativeReadingMessageId() === null) prefetchNativeReadAloud(latest.body);
-      }, 450);
-      return () => window.clearTimeout(timer);
-    },
-  );
   const [deleteTargetId, setDeleteTargetId] = createSignal<string | null>(null);
   const canDeleteTimelineMessage = (message: AgentMessage): boolean => {
     if (!props.onDeleteMessage || message.streaming || message.id.startsWith(PENDING_SEND_ID_PREFIX)) return false;

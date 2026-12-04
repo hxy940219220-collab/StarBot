@@ -239,12 +239,14 @@ export function readDictatedReplies(event: AgentEvent, serverId: string): void {
   else void afterReadings(async () => {}).finally(replyEndedUnlessDropped(agent));
 }
 
-function readProgressUpdates(messages: readonly ConversationMessage[], agent: SpeechAgent): void {
+function queueProgressUpdates(
+  messages: readonly ConversationMessage[],
+  agent: SpeechAgent,
+  turnId: string,
+  progressUpdate: (message: ConversationMessage) => boolean,
+  language: DictatedMessage["language"],
+): void {
   const key = agentKey(agent);
-  const message = dictated.get(key);
-  const progressUpdate = message?.progressUpdate;
-  const turnId = message?.turnId;
-  if (!message || !turnId || !progressUpdate) return;
   let read = readUpdates.get(key);
   if (read?.turnId !== turnId) {
     read = { turnId, ids: new Set() };
@@ -262,8 +264,27 @@ function readProgressUpdates(messages: readonly ConversationMessage[], agent: Sp
       continue;
     read.ids.add(update.id);
     const source = { ...agent, messageId: update.id };
-    void readAfterReadings(update.text, source, message.language, "progress_update");
+    void readAfterReadings(update.text, source, language, "progress_update");
   }
+}
+
+function readProgressUpdates(messages: readonly ConversationMessage[], agent: SpeechAgent): void {
+  const key = agentKey(agent);
+  const message = dictated.get(key);
+  const progressUpdate = message?.progressUpdate;
+  const turnId = message?.turnId;
+  if (!message || !turnId || !progressUpdate) return;
+  if (message.always) {
+    queueProgressUpdates(messages, agent, turnId, progressUpdate, message.language);
+    return;
+  }
+  void speechPort()
+    .voice.getSpeechSettings()
+    .then((settings) => {
+      if (!settings.readReplies || dictated.get(key) !== message || message.turnId !== turnId) return;
+      queueProgressUpdates(messages, agent, turnId, progressUpdate, message.language);
+    })
+    .catch(() => {});
 }
 
 async function readReply(agent: SpeechAgent, turnId: string, message: DictatedMessage): Promise<void> {
