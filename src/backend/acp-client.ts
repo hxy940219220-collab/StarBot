@@ -36,6 +36,7 @@ import { Deferred, Effect, Exit, Fiber, Option, Result, Scope, Semaphore } from 
 import {
   AcpConfiguration,
   type AcpModel,
+  activeContextWindow,
   currentModelFromSessionSetup,
   modelsFromSessionSetup,
 } from "./acp-configuration";
@@ -425,6 +426,7 @@ export interface AcpProviderOptions {
   modelName?: (id: string, name: string) => string;
   encodesModelIds?: boolean;
   customEndpoint?: (modelId: string | null) => AcpCustomEndpoint | null;
+  modelContextWindow?: (modelId: string | null) => number | null;
   savedKey?: (modelId: string | null) => boolean;
   providerKeyStored?: (provider: string) => boolean;
   providerRefusalStatus?: (sessionId: string) => number | null;
@@ -3346,7 +3348,13 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
 
   contextWindow(externalThreadId: string): number | null {
     const thread = this.#threads.get(externalThreadId);
-    return (thread && this.options.customEndpoint?.(thread.currentModelId)?.contextWindow) ?? null;
+    if (!thread) return null;
+    return (
+      this.options.customEndpoint?.(thread.currentModelId)?.contextWindow ??
+      activeContextWindow(thread.configOptions) ??
+      this.options.modelContextWindow?.(thread.currentModelId) ??
+      null
+    );
   }
 
   #providerName(thread: AcpThread): string {

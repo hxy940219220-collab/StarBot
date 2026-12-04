@@ -1,15 +1,17 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CustomProviderApiFormat, CustomProviderReasoningEffort } from "@starbot/contracts/ipc";
+import {
+  type CustomProviderApiFormat,
+  type CustomProviderReasoningEffort,
+  inferModelContextWindow,
+} from "@starbot/contracts/ipc";
 import { Effect } from "effect";
 import { type CustomProviderConfig, customModelOutputLimit, isMistralApi } from "./opencode-config";
 import type { PiMcpExtension } from "./pi-mcp";
 import { providerCall } from "./provider-client-effects";
 
 const VARIABLE = "STARBOT_PI_CUSTOM_ENDPOINTS";
-
-const DEFAULT_CONTEXT_WINDOW = 128_000;
 
 interface EndpointPayload {
   readonly id: string;
@@ -121,7 +123,7 @@ function payload(endpoint: CustomProviderConfig): EndpointPayload {
     apiKey: endpoint.apiKey,
     headers: Object.fromEntries(endpoint.headers.map((header) => [header.name, header.value])),
     models: endpoint.models.map((model) => {
-      const contextWindow = model.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
+      const contextWindow = model.contextWindow ?? inferModelContextWindow(model.id);
       return {
         id: model.id,
         name: model.name,

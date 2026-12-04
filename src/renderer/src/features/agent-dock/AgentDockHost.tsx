@@ -23,6 +23,7 @@ import {
   type ChannelSummary,
   customProviderOfModel,
   DEFAULT_PROVIDER_ACCOUNT_ID,
+  inferModelContextWindow,
   isAttachmentSummary,
   LOCAL_SERVER_ID,
   providerDisplayName,
@@ -724,6 +725,7 @@ function createServerDock(serverId: string, options: { readWhenHidden: boolean }
   const companionBots = createMemo<StarBotCompanionInfo[]>(() => {
     const opts = modelOptions();
     const ctxMap = contextStates();
+    const customEps = activeCustomProviders();
     const acctLimits = auth.accountUsage()?.limits ?? [];
     return orderedShownAgents()
       .slice(0, INPUT_LIMITS.agents)
@@ -748,7 +750,16 @@ function createServerDock(serverId: string, options: { readWhenHidden: boolean }
         const ctx = ctxMap[agent.id]?.usage;
         const estimatedChars = msgs.reduce((sum, m) => sum + m.body.length, 0);
         const contextUsedTokens = ctx ? ctx.usedTokens : Math.round(estimatedChars * 0.6);
-        const contextWindowTokens = ctx && ctx.windowTokens > 0 ? ctx.windowTokens : 128_000;
+        const customEp = agent.model ? customProviderOfModel(agent.model, customEps ?? []) : undefined;
+        const customModelWindow = customEp?.models.find(
+          (item) =>
+            item.id === agent.model ||
+            `${customEp.id}/${item.id}` === agent.model ||
+            agent.model?.endsWith(`/${item.id}`),
+        )?.contextWindow;
+        const fallbackWindow =
+          customModelWindow && customModelWindow > 0 ? customModelWindow : inferModelContextWindow(agent.model);
+        const contextWindowTokens = ctx && ctx.windowTokens > 0 ? ctx.windowTokens : fallbackWindow;
         const contextEstimated = ctx ? Boolean(ctx.estimated) : true;
         const turnCount = msgs.filter(
           (m) => m.author === "agent" && (m.kind === undefined || m.kind === "text") && m.itemType !== "commentary",

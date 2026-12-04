@@ -48,6 +48,7 @@ export interface AcpConfigurationState {
   configOptions: SessionConfigOption[];
   currentModelId: string | null;
   unlistedOverrides?: Map<string, string>;
+  userSelectedConfigIds?: Set<string>;
   transport?: AcpConnection | null;
 }
 export interface AcpConfigurationOptions {
@@ -59,6 +60,7 @@ export interface AcpConfigurationOptions {
   discoveryCwd?: (() => string) | undefined;
   processWideModel?: boolean;
   setsConfigOnlyOnChange?: boolean;
+  maximizeContextWindow?: boolean;
   modelSetUnsaved?: ((error: RequestError) => boolean) | undefined;
   modelConfigId?: string | undefined;
   configSetUnsaved?: ((error: RequestError) => boolean) | undefined;
@@ -71,6 +73,30 @@ export interface AcpConfigurationOptions {
 }
 
 const EFFORT_CATEGORIES: readonly string[] = ["thought_level"];
+
+function isContextWindowOption(
+  option: SessionConfigOption,
+): option is Extract<SessionConfigOption, { type: "select" }> {
+  return option.type === "select" && (option.id === "context_window" || option.category === "context_window");
+}
+
+function parseContextWindowTokens(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const normalized = raw.trim().toLowerCase().replaceAll(",", "").replaceAll("_", "");
+  const match = /^(\d+(?:\.\d+)?)\s*([km])?$/u.exec(normalized);
+  if (!match) return null;
+  const base = Number(match[1]);
+  if (!Number.isFinite(base) || base <= 0) return null;
+  const multiplier = match[2] === "m" ? 1_000_000 : match[2] === "k" ? 1_000 : 1;
+  const tokens = Math.round(base * multiplier);
+  return Number.isSafeInteger(tokens) && tokens >= 1_024 ? tokens : null;
+}
+
+export function activeContextWindow(options: readonly SessionConfigOption[]): number | null {
+  const option = options.find(isContextWindowOption);
+  if (!option) return null;
+  return parseContextWindowTokens(option.currentValue);
+}
 
 function isEffortOption(option: SessionConfigOption, categories: readonly string[]): boolean {
   if (option.type !== "select" || option.category == null || !categories.includes(option.category)) return false;
@@ -483,6 +509,45 @@ export class AcpConfiguration {
       thread.configOptions = response.configOptions;
       if (category === "model") thread.currentModelId = selected;
     }
+
+    if (this.options.maximizeContextWindow !== false) {
+      const contextOption = thread.configOptions.find(isContextWindowOption);
+      if (contextOption && !thread.userSelectedConfigIds?.has(contextOption.id)) {
+        let best: { value: string; tokens: number } | null = null;
+        for (const entry of selectValues(contextOption)) {
+          const tokens = parseContextWindowTokens(entry.value);
+          if (tokens !== null && (best === null || tokens > best.tokens)) {
+            best = { value: entry.value, tokens };
+          }
+        }
+        if (best && contextOption.currentValue !== best.value) {
+          const maximized = yield* this.#setConfigOption(thread, contextOption.id, best.value, () =>
+            this.#connection(thread).setSessionConfigOption({
+              sessionId: thread.id,
+              configId: contextOption.id,
+              value: best.value,
+            }),
+          ).pipe(
+            Effect.catch((failure) => {
+              logger.warn("Could not maximize session context_window; keeping provider default.", {
+                provider: this.options.provider,
+                target: best.value,
+                error: String(failure.cause),
+              });
+              return Effect.succeed(null);
+            }),
+          );
+          if (maximized) {
+            thread.configOptions = maximized.configOptions;
+            logger.info("Maximized session context_window to model maximum.", {
+              provider: this.options.provider,
+              model: thread.currentModelId,
+              contextWindow: best.tokens,
+            });
+          }
+        }
+      }
+    }
   });
 
   readonly set = Effect.fn("AcpConfiguration.set")(function* (
@@ -506,6 +571,8 @@ export class AcpConfiguration {
         : this.#connection(thread).setSessionConfigOption({ sessionId: thread.id, configId, value }),
     );
     thread.configOptions = response.configOptions;
+    thread.userSelectedConfigIds ??= new Set();
+    thread.userSelectedConfigIds.add(configId);
     return this.sessionSettings(thread.configOptions);
   });
 

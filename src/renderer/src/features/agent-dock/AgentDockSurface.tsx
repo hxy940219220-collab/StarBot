@@ -1,9 +1,10 @@
-import type {
-  AgentDockAction,
-  AgentDockOffset,
-  AgentDockPresentation,
-  AttachmentDataInput,
-  StarBotCompanionInfo,
+import {
+  type AgentDockAction,
+  type AgentDockOffset,
+  type AgentDockPresentation,
+  type AttachmentDataInput,
+  inferModelContextWindow,
+  type StarBotCompanionInfo,
 } from "@starbot/contracts/ipc";
 import { createEffect, createMemo, createSignal, onSettled, Show } from "solid-js";
 import { currentDevicePlatform } from "../../send-shortcut-preference";
@@ -140,7 +141,7 @@ export function AgentDockSurface() {
       latestReplyText: null,
       usage: {
         contextUsedTokens: 0,
-        contextWindowTokens: 128_000,
+        contextWindowTokens: inferModelContextWindow(null),
         contextEstimated: true,
         messageCount: 0,
         turnCount: 0,

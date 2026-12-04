@@ -82,9 +82,9 @@ import { isMissingFileError } from "./file-errors";
 import { GrokAgentClient } from "./grok-client";
 import { hermesSettingsEnvironment } from "./hermes-settings";
 import { isPythonKimiCli, kimiPythonLoginEnv, kimiPythonSavedRegionEnv, type SignInRegion } from "./kimi-region";
-import { domesticDirectEnv, overseasProviderProxyEnv } from "./local-proxy-detector";
 import { kimiSavedSignInCheck, kimiSavedSignInVersion } from "./kimi-sign-in-check";
 import { readKimiUsage } from "./kimi-usage";
+import { domesticDirectEnv, overseasProviderProxyEnv } from "./local-proxy-detector";
 import type { McpOAuthAuthority } from "./mcp-oauth-provider";
 import type { McpOAuthProxySettingsStore } from "./mcp-oauth-proxy";
 import type { McpDropReporter, McpEndpointSource, McpServerSource, McpToolRuntimeSource } from "./mcp-provider-shapes";
@@ -554,7 +554,52 @@ function ensureStarBotWorkBuddyProductJson(): string | null {
   }
 }
 
+let workbuddyModelContextWindowsCache: Map<string, number> | null = null;
+
+function readWorkBuddyModelContextWindows(): Map<string, number> {
+  const map = new Map<string, number>();
+  const storageDirs = [join(starbotWorkBuddyCliDir(), "local_storage"), join(homedir(), ".workbuddy", "local_storage")];
+  try {
+    for (const storageDir of storageDirs) {
+      if (!existsSync(storageDir)) continue;
+      for (const file of readdirSync(storageDir)) {
+        if (!file.endsWith(".info")) continue;
+        const rawText = readFileSync(join(storageDir, file), "utf8");
+        if (!rawText.includes('"models"') || !rawText.includes('"agents"')) continue;
+        const parsed = JSON.parse(rawText);
+        const first = Array.isArray(parsed) ? parsed[0] : null;
+        const data = isDynamicRecord(first) && isDynamicRecord(first.data) ? first.data : null;
+        if (!data || !Array.isArray(data.models)) continue;
+        for (const item of data.models) {
+          if (!isDynamicRecord(item) || typeof item.id !== "string") continue;
+          let maxTokens =
+            typeof item.maxInputTokens === "number" && Number.isFinite(item.maxInputTokens) && item.maxInputTokens > 0
+              ? item.maxInputTokens
+              : 0;
+          if (isDynamicRecord(item.contextWindow) && Array.isArray(item.contextWindow.supportedLengths)) {
+            for (const length of item.contextWindow.supportedLengths) {
+              if (typeof length === "number" && Number.isFinite(length) && length > maxTokens) maxTokens = length;
+            }
+          }
+          if (maxTokens > 0) map.set(item.id, maxTokens);
+        }
+        if (map.size > 0) return map;
+      }
+    }
+  } catch {}
+  return map;
+}
+
+function workbuddyModelContextWindow(modelId: string | null): number | null {
+  if (!modelId) return null;
+  if (!workbuddyModelContextWindowsCache || workbuddyModelContextWindowsCache.size === 0) {
+    workbuddyModelContextWindowsCache = readWorkBuddyModelContextWindows();
+  }
+  return workbuddyModelContextWindowsCache.get(modelId) ?? null;
+}
+
 function readWorkBuddyLatestModels(): AcpModel[] {
+  workbuddyModelContextWindowsCache = null;
   const storageDirs = [join(starbotWorkBuddyCliDir(), "local_storage"), join(homedir(), ".workbuddy", "local_storage")];
   try {
     for (const storageDir of storageDirs) {
@@ -1781,6 +1826,7 @@ export const BUILT_IN_PROVIDER_DRIVERS: readonly BuiltInProviderDriver[] = [
         allowNoModels: true,
         additionalModels: () => Effect.sync(readWorkBuddyLatestModels),
         replaceModelsWithAdditional: true,
+        modelContextWindow: workbuddyModelContextWindow,
         extraEnv: () => ({ ...context.agentEnvironment?.(), ...workbuddyEnv() }),
         authenticate: requireWorkBuddyAuth,
         readAccount: readWorkBuddyAccount,

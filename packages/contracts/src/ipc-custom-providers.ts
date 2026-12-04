@@ -286,10 +286,46 @@ export function isCustomProviderHeaderName(value: unknown): value is string {
 
 const MODEL_CONTEXT_WINDOW_RULES: readonly (readonly [string, number])[] = [
   ["gemini", 1_000_000],
+  // OpenAI GPT-6 / GPT-5 / Codex
+  ["gpt-6.2-sol", 500_000],
+  ["gpt-6.1-sol", 500_000],
+  ["gpt-6.1-terra", 500_000],
+  ["gpt-6", 272_000],
+  ["gpt-5", 272_000],
+  ["gpt-reserve", 272_000],
+  ["gpt-4.1", 1_000_000],
+  ["codex", 272_000],
+  // xAI Grok (4.5 / 4.6 / 4.7 support up to 500k)
+  ["grok-4.7", 500_000],
+  ["grok-4.6", 500_000],
+  ["grok-4.5", 500_000],
   ["grok-4", 256_000],
   ["grok", 131_072],
-  ["gpt-5", 258_000],
-  ["codex", 258_000],
+  // WorkBuddy / domestic flagship long-context models (1M / 960k / 300k / 256k)
+  ["minimax-m4", 1_000_000],
+  ["minimax-m3", 1_000_000],
+  ["deepseek-v4", 1_000_000],
+  ["glm-5.4", 1_000_000],
+  ["glm-5.3", 1_000_000],
+  ["glm-5.2", 1_000_000],
+  ["kimi-k3", 1_000_000],
+  ["kimi-k2.8", 1_000_000],
+  ["step-5", 1_000_000],
+  ["mimo-v2.6", 1_000_000],
+  ["space-bunny", 1_000_000],
+  ["hy4", 960_000],
+  ["fast-model", 300_000],
+  ["balanced-model", 300_000],
+  ["deep-model", 300_000],
+  ["kimi-k2.5", 256_000],
+  ["kimi-k2-thinking", 256_000],
+  ["qwen3", 256_000],
+  ["qwen-3", 256_000],
+  ["minimax-m2", 200_000],
+  ["glm-5.0", 200_000],
+  ["quick-answer", 200_000],
+  ["glm-4.6v", 128_000],
+  ["glm-4.6", 168_000],
 ];
 
 /**
@@ -302,5 +338,5 @@ export function inferModelContextWindow(modelId: string | null | undefined): num
   for (const [needle, tokens] of MODEL_CONTEXT_WINDOW_RULES) {
     if (id.includes(needle)) return tokens;
   }
-  return 128_000;
+  return 256_000;
 }

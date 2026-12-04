@@ -572,6 +572,7 @@ export const OPENCLAW_ACP_FLAVOR: AcpFlavor = {
 export const WORKBUDDY_ACP_FLAVOR: AcpFlavor = {
   ...CUSTOM_ACP_FLAVOR,
   setsConfigOnlyOnChange: true,
+  compactsItself: true,
   // WorkBuddy's ACP server tracks a single active `currentSession` per connection and clears
   // `session.meta.acpConnectionId` whenever `newSession` (such as a `model/list` probe) runs on
   // the same connection, causing `handlePendingApprovalView` to silently drop tool approvals mid-turn.

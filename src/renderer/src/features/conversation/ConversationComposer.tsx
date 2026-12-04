@@ -69,13 +69,13 @@ const [dismissedCompactions, setDismissedCompactions] = createSignal<Record<stri
 const [dismissedUsageLimits, setDismissedUsageLimits] = createStore<Record<string, Record<string, string>>>({});
 
 function fallbackModelContextWindow(
-  provider: AgentProviderId,
   modelId: string | undefined,
   customProviders: readonly CustomProviderSummary[],
 ): number {
-  const customId = modelId ? savedCustomModelId(provider, modelId) : null;
-  const custom = customId ? customProviderOfModel(customId, customProviders) : undefined;
-  const matched = custom?.models.find((item) => item.id === customId || `${custom.id}/${item.id}` === customId);
+  const custom = modelId ? customProviderOfModel(modelId, customProviders) : undefined;
+  const matched = custom?.models.find(
+    (item) => item.id === modelId || `${custom.id}/${item.id}` === modelId || modelId?.endsWith(`/${item.id}`),
+  );
   if (matched?.contextWindow && matched.contextWindow > 0) return matched.contextWindow;
   return inferModelContextWindow(modelId);
 }
@@ -255,11 +255,7 @@ export function ConversationComposer() {
     const live = contextUsageView(context());
     if (live) return live;
     if (channel || !props.agent) return undefined;
-    const windowTokens = fallbackModelContextWindow(
-      props.agent.provider,
-      props.agent.model,
-      props.customProviders ?? [],
-    );
+    const windowTokens = fallbackModelContextWindow(props.agent.model, props.customProviders ?? []);
     const chars = timelineMessages().reduce((sum, message) => sum + (message.body?.length ?? 0), 0);
     const usedTokens = Math.min(windowTokens, Math.round(chars * 0.45));
     const provider = props.agent.provider;
@@ -274,7 +270,7 @@ export function ConversationComposer() {
         provider === "opencode"
           ? 0.8
           : null,
-      nativeManaged: provider === "claude",
+      nativeManaged: provider === "claude" || provider === "workbuddy" || provider === "copilot",
       estimated: true,
       compacting: false,
     };

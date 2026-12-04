@@ -52,6 +52,7 @@ export class GrokAgentClient extends AcpAgentClient {
       mcpToolRuntimes,
       mcpEndpoint,
       fitImage,
+      modelContextWindow: (modelId) => grokModelContextWindow(modelId, agentEnvironment?.()),
       argv: [
         "--no-auto-update",
         ...(profileGeneration === "media"
@@ -94,6 +95,27 @@ export class GrokAgentClient extends AcpAgentClient {
         ),
       steer,
     });
+  }
+}
+
+function grokModelContextWindow(modelId: string | null, env?: Readonly<Record<string, string>>): number | null {
+  if (!modelId) return null;
+  try {
+    const cachePath = join(grokHomeDirectory({ ...process.env, ...env }), "models_cache.json");
+    const parsed = JSON.parse(readFileSync(cachePath, "utf8"));
+    const models = isRecord(parsed) && isRecord(parsed.models) ? parsed.models : null;
+    const entry = models ? models[modelId] : null;
+    const info = isRecord(entry) && isRecord(entry.info) ? entry.info : null;
+    if (!info) return null;
+    let maxTokens = isNumber(info.context_window) && info.context_window > 0 ? info.context_window : 0;
+    if (Array.isArray(info.context_windows)) {
+      for (const candidate of info.context_windows) {
+        if (isNumber(candidate) && candidate > maxTokens) maxTokens = candidate;
+      }
+    }
+    return maxTokens > 0 ? maxTokens : null;
+  } catch {
+    return null;
   }
 }
 
