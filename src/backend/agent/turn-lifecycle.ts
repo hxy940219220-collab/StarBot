@@ -2131,9 +2131,36 @@ export class TurnLifecycle {
       const compactionFailure = this.#compactionFailures.get(turnId);
       this.#compactionFailures.delete(turnId);
       this.#deltas.flushTurn(turnId);
-      yield* this.#images.waitForOperations(threadId, turnId);
+      yield* this.#images.waitForOperations(threadId, turnId).pipe(
+        Effect.timeoutOrElse({
+          duration: 2 * 60_000,
+          orElse: () =>
+            Effect.sync(() => {
+              logger.warn("Timed out waiting for turn image operations during completion.", {
+                agentId,
+                threadId,
+                turnId,
+              });
+            }),
+        }),
+      );
       const association = this.#turnAssociations.get(turnId);
-      if (association) yield* Deferred.await(association).pipe(Effect.catch(() => Effect.void));
+      if (association) {
+        yield* Deferred.await(association).pipe(
+          Effect.timeoutOrElse({
+            duration: 15_000,
+            orElse: () =>
+              Effect.sync(() => {
+                logger.warn("Timed out waiting for turn association during completion.", {
+                  agentId,
+                  threadId,
+                  turnId,
+                });
+              }),
+          }),
+          Effect.catch(() => Effect.void),
+        );
+      }
       const memoryChanges = this.#memories.finishTurn(turnId, status).get(agentId) ?? [];
       const workspace = this.#store.get(agentId)?.workspacePath;
       const instructionsChange = yield* this.#instructions.finishTurn(agentId, turnId, workspace);

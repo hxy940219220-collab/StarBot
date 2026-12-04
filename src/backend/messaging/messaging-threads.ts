@@ -17,6 +17,7 @@ import { sourceText } from "@starbot/i18n/source";
 import { createStarBotLogger } from "@starbot/logging";
 import { Deferred, Effect, Result, Schema, type Scope } from "effect";
 import { type StarBotToolResponse, starBotToolFailure, starBotToolResult } from "../agent/routine-tools";
+import { stableToolCallId, toolCallIdempotencyKey } from "../agent/tool-call-idempotency";
 import type { AttachmentOperationError } from "../attachment-effects";
 import { causeHelpers } from "../effect-boundary";
 import type { DeliveryContext, MailboxStore, MessagingOrigin } from "../mailbox-store";
@@ -225,6 +226,11 @@ const AGENT_QUEUE_LIMIT = 20;
 const AUTHOR_QUEUE_LIMIT = 2;
 const CONTEXT_TIMEOUT_MS = 5_000;
 const HISTORY_TIMEOUT_MS = 15_000;
+const POST_TIMEOUT_MS = 60_000;
+const POST_DEDUPE_TTL_MS = 30 * 60_000;
+const POST_DEDUPE_LIMIT = 512;
+const POST_NO_ANSWER =
+  "The platform did not respond in time while posting. Check whether the message was delivered before retrying.";
 const HISTORY_NO_ANSWER = "The platform did not answer, or it limits reads now. Try again in a minute.";
 
 function historyResult(history: MessagingHistory, scope: "channel" | "conversation"): StarBotToolResponse {
@@ -258,6 +264,8 @@ export class MessagingThreads {
     { deliveryIds: readonly string[]; origin: MessagingOrigin | null; followUp: boolean; teammateRequest: boolean }
   >();
   readonly #lastOrigins = new Map<string, MessagingOrigin>();
+  readonly #postedByKey = new Map<string, { at: number; response: StarBotToolResponse }>();
+  readonly #postingByKey = new Map<string, Deferred.Deferred<StarBotToolResponse>>();
   readonly #stopsBeforeStart = new Set<string>();
   readonly #finishedTurns = new Set<string>();
   readonly #progress = new Map<string, { id: string; texts: Set<string> }>();
@@ -405,7 +413,7 @@ export class MessagingThreads {
   readonly outboundTool = Effect.fn("MessagingThreads.outboundTool")(function* (
     this: MessagingThreads,
     agentId: string,
-    turn: { threadId: string; turnId: string },
+    turn: { threadId: string; turnId: string; callId?: string },
     tool: string,
     args: unknown,
     openFiles: (paths: string[]) => Effect.Effect<MessagingAnswerFile[], AttachmentOperationError>,
@@ -441,33 +449,76 @@ export class MessagingThreads {
       if ("error" in read) return starBotToolFailure(read.error);
       return historyResult(read.history, "channel");
     }
-    const answer =
-      call.tool === "messaging_list_places"
-        ? yield* outbound.places(record.connectionId).pipe(
-            Effect.timeout(HISTORY_TIMEOUT_MS),
-            Effect.catch(() => Effect.succeed({ error: "The platform did not answer. Try again in a minute." })),
-          )
-        : yield* outbound.post(
-            record.connectionId,
-            { platformChannelId: call.place, replyThreadId: call.replyTo },
-            call.text,
-            call.files.length ? yield* openFiles(call.files) : [],
-            call.embeds,
-          );
-    if ("error" in answer) return starBotToolFailure(answer.error);
-    if (!("posted" in answer) || !answer.ping) return starBotToolResult(answer);
-    const { ping, ...result } = answer;
-    const threadKey = call.tool === "messaging_post" ? (ping.threadKey ?? call.replyTo ?? result.messageId) : null;
-    if (call.tool === "messaging_post" && threadKey)
-      yield* this.recordPings({
-        connectionId: record.connectionId,
-        platformChannelId: ping.platformChannelId ?? call.place,
-        threadKey,
-        userIds: ping.userIds,
-        agentId,
-        text: ping.text,
-      });
-    return starBotToolResult(result);
+    if (call.tool === "messaging_list_places") {
+      const answer = yield* outbound.places(record.connectionId).pipe(
+        Effect.timeout(HISTORY_TIMEOUT_MS),
+        Effect.catch(() => Effect.succeed({ error: "The platform did not answer. Try again in a minute." })),
+      );
+      if ("error" in answer) return starBotToolFailure(answer.error);
+      return starBotToolResult(answer);
+    }
+    const now = Date.now();
+    for (const [key, entry] of this.#postedByKey) {
+      if (now - entry.at > POST_DEDUPE_TTL_MS) this.#postedByKey.delete(key);
+    }
+    const postKey = toolCallIdempotencyKey({
+      threadId: turn.threadId,
+      turnId: turn.turnId,
+      callId: turn.callId ?? stableToolCallId("starbot", "messaging_post", args),
+    });
+    const existing = this.#postedByKey.get(postKey);
+    if (existing) return existing.response;
+    const inFlight = this.#postingByKey.get(postKey);
+    if (inFlight) return yield* Deferred.await(inFlight);
+
+    const gate = Deferred.makeUnsafe<StarBotToolResponse>();
+    this.#postingByKey.set(postKey, gate);
+    let settled: StarBotToolResponse | null = null;
+    try {
+      const files = call.files.length ? yield* openFiles(call.files) : [];
+      const answer = yield* outbound
+        .post(
+          record.connectionId,
+          { platformChannelId: call.place, replyThreadId: call.replyTo },
+          call.text,
+          files,
+          call.embeds,
+        )
+        .pipe(
+          Effect.timeout(POST_TIMEOUT_MS),
+          Effect.catch(() => Effect.succeed({ error: POST_NO_ANSWER })),
+        );
+      if ("error" in answer) {
+        settled = starBotToolFailure(answer.error);
+        return settled;
+      }
+      if (!("posted" in answer) || !answer.ping) {
+        settled = starBotToolResult(answer);
+      } else {
+        const { ping, ...result } = answer;
+        const threadKey = ping.threadKey ?? call.replyTo ?? result.messageId;
+        if (threadKey)
+          yield* this.recordPings({
+            connectionId: record.connectionId,
+            platformChannelId: ping.platformChannelId ?? call.place,
+            threadKey,
+            userIds: ping.userIds,
+            agentId,
+            text: ping.text,
+          });
+        settled = starBotToolResult(result);
+      }
+      this.#postedByKey.set(postKey, { at: Date.now(), response: settled });
+      while (this.#postedByKey.size > POST_DEDUPE_LIMIT) {
+        const oldest = this.#postedByKey.keys().next().value;
+        if (oldest === undefined) break;
+        this.#postedByKey.delete(oldest);
+      }
+      return settled;
+    } finally {
+      this.#postingByKey.delete(postKey);
+      Deferred.doneUnsafe(gate, Effect.succeed(settled ?? starBotToolFailure(POST_NO_ANSWER)));
+    }
   });
 
   readonly recordPings = Effect.fn("MessagingThreads.recordPings")(function* (

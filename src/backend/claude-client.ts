@@ -58,6 +58,7 @@ import {
   type SubagentState,
   stopSubagents,
 } from "./agent/subagent-updates";
+import { stableToolCallId } from "./agent/tool-call-idempotency";
 import { claudeBridgedToolName, DIRECT_BROWSER_TOOL_DEFINITIONS, visibleToolDefinitions } from "./agent/tool-catalog";
 import { TurnContext } from "./agent/turn-context";
 import { USAGE_LIMIT_METHOD } from "./agent/usage-limit-gate";
@@ -2822,7 +2823,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
         {
           threadId,
           turnId: turn?.id ?? randomUUID(),
-          callId: randomUUID(),
+          callId: stableToolCallId(namespace, name, args),
           namespace,
           tool: name,
           arguments: args,

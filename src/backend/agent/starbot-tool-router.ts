@@ -100,6 +100,15 @@ import type { MailboxStore } from "../mailbox-store";
 import { agentMcpServers, codexDeferredMcpServers, openCodeMcpServers } from "../mcp-provider-shapes";
 import { type MessagingThreads, PLATFORM_NAMES } from "../messaging/messaging-threads";
 import { isMessagingOutboundCall } from "../messaging/messaging-tools";
+import { PASSWORD_MANAGER_BRANDS } from "../password-vault";
+import {
+  type AppServerRequest,
+  type DynamicToolCallParams,
+  type DynamicToolResult,
+  isRecord,
+  PROVIDER_STOPPED_WAITING,
+} from "../protocol";
+import { handleRoutineFlowTool, type RoutineFlowTools } from "../routine-flows/routine-flow-tools";
 import {
   ACKNOWLEDGE_REQUEST_ACTIONS,
   acknowledgeRequestToolSchema,
@@ -118,15 +127,6 @@ import {
   setBackdropToolSchema,
   webSearchToolSchema,
 } from "../starbot-tools";
-import { PASSWORD_MANAGER_BRANDS } from "../password-vault";
-import {
-  type AppServerRequest,
-  type DynamicToolCallParams,
-  type DynamicToolResult,
-  isRecord,
-  PROVIDER_STOPPED_WAITING,
-} from "../protocol";
-import { handleRoutineFlowTool, type RoutineFlowTools } from "../routine-flows/routine-flow-tools";
 import type { StoredStateFailure } from "../stored-state-effects";
 import type { VaultItems } from "../vault-items";
 import { WORKFLOW_ANSWER_TOOL } from "../workflows/workflow-answers";
@@ -1000,7 +1000,30 @@ export class StarBotToolRouter {
             const correctable = (cause: unknown) =>
               correctableTool ||
               ((WORKFLOW_TOOL_NAMES.has(tool) || CRM_TOOL_NAMES.has(tool)) && cause instanceof z.ZodError);
+            const longTimeoutTools = new Set([
+              "generate_image",
+              "read_video",
+              "web_search",
+              "send_feedback",
+              "withdraw_feedback",
+              "create_server_install_command",
+              "delete_workflow",
+              "crm_propose",
+              "tool_call",
+              "call_mcp_tool",
+            ]);
+            const toolTimeoutMs = longTimeoutTools.has(tool) ? 11 * 60_000 : 120_000;
             const response = this.#handleStarBotTool(client, toolRequest, toolRequest.params).pipe(
+              Effect.timeoutOrElse({
+                duration: toolTimeoutMs,
+                orElse: () =>
+                  Effect.sync(() => {
+                    logger.warn("A StarBot tool timed out.", { tool, timeoutMs: toolTimeoutMs });
+                    return starBotToolFailure(
+                      `Tool "${tool}" timed out after ${Math.round(toolTimeoutMs / 1000)}s. Adjust the parameters or try another approach.`,
+                    );
+                  }),
+              }),
               Effect.catch((failure) =>
                 correctable(failure.cause) ? correctableFailure(failure.cause) : Effect.fail(failure),
               ),
@@ -1008,16 +1031,16 @@ export class StarBotToolRouter {
               Effect.tap((result) =>
                 Effect.sync(() => {
                   if (!result.success) this.#rememberToolFailure(toolRequest.params.threadId, tool, result);
-                  client.respond(toolRequest.id, result);
+                  if (!toolRequest.signal?.aborted && client.running) client.respond(toolRequest.id, result);
                 }),
               ),
             );
             if (tool === "attach_files_to_response" || tool === "html_render" || tool === "set_backdrop")
               yield* Effect.uninterruptible(response);
-            else if (tool === "web_search" || tool === "read_video") {
+            else {
               if (toolRequest.signal?.aborted) return;
               yield* response.pipe(Effect.raceFirst(requestAborted(toolRequest.signal)));
-            } else yield* response;
+            }
             return;
           }
           throw new Error(`Unsupported dynamic tool namespace: ${toolRequest.params.namespace}`);
@@ -1905,7 +1928,7 @@ export class StarBotToolRouter {
     )
       return yield* this.#messaging.outboundTool(
         senderAgentId,
-        { threadId: executionThreadId, turnId: params.turnId },
+        { threadId: executionThreadId, turnId: params.turnId, callId: params.callId },
         params.tool,
         params.arguments,
         (paths) =>

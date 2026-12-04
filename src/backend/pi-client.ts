@@ -84,6 +84,8 @@ function piModelSelection(provider: string, model: string) {
 }
 
 const PI_TURN_STALL_MS = 10 * 60_000;
+const PI_TOOL_STALL_MS = 60 * 60_000;
+const PI_STALL_CHECK_MS = 15_000;
 
 const PI_THREAD_IDLE_RELEASE_MS = 5 * 60_000;
 
@@ -903,12 +905,19 @@ export class PiAgentClient extends EventEmitter<ClientEvents> implements AgentCl
     turn: PiTurn,
   ) {
     while (thread.turn === turn && !turn.finishing && !turn.stopped) {
+      const before = Date.now();
+      yield* Effect.sleep(PI_STALL_CHECK_MS);
+      const asleep = Date.now() - before - PI_STALL_CHECK_MS;
+      if (asleep > PI_STALL_CHECK_MS) turn.lastActivityAt = Math.min(Date.now(), turn.lastActivityAt + asleep);
+      if (thread.turn !== turn || turn.finishing || turn.stopped) return;
+      if (turn.waitingOnUser > 0) continue;
       const silentFor = Date.now() - turn.lastActivityAt;
-      if (silentFor < PI_TURN_STALL_MS || turn.openTools.size > 0 || turn.waitingOnUser > 0 || turn.compacting) {
-        yield* Effect.sleep(silentFor < PI_TURN_STALL_MS ? PI_TURN_STALL_MS - silentFor : PI_TURN_STALL_MS);
-        continue;
-      }
-      this.emit("diagnostic", `Pi sent nothing for ${silentFor} ms; ending turn ${turn.id}.`);
+      const limit = turn.openTools.size > 0 || turn.compacting ? PI_TOOL_STALL_MS : PI_TURN_STALL_MS;
+      if (silentFor < limit) continue;
+      this.emit(
+        "diagnostic",
+        `Pi sent nothing for ${silentFor} ms (openTools=${turn.openTools.size}); ending turn ${turn.id}.`,
+      );
       const failure = sourceText("error.agent.turnStalled", { provider: agentProviderName(this.provider) });
       turn.stalled = failure;
       yield* thread.rpc.request({ type: "clear_queue" }).pipe(Effect.ignore);

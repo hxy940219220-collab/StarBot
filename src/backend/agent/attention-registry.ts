@@ -196,6 +196,7 @@ interface PendingApproval {
   alwaysAsk?: boolean;
   ownerOnly?: boolean;
   needsPhone?: boolean;
+  expireTimer?: ReturnType<typeof setTimeout>;
 }
 
 export type ToolApprovalDecision = "accept" | "decline" | "cancel";
@@ -903,6 +904,8 @@ export class AttentionRegistry {
         throw new InactiveAttentionRequest(sourceText("error.backend.approvalInactive"));
       return value;
     });
+    clearTimeout(pending.expireTimer);
+    delete pending.expireTimer;
     this.#routines.markRunningForTurn(getString(pending.params, "turnId"));
 
     const mutation = pending.hostedSiteMutation;
@@ -1060,9 +1063,52 @@ export class AttentionRegistry {
       ...pending.approval,
       threadId: this.#approvalChatThread(pending.approval.agentId, executionThreadId),
     };
-    this.#approvals.set(pending.id, { ...pending, approval, executionThreadId });
+    const stored: PendingApproval = { ...pending, approval, executionThreadId };
+    const timer = setTimeout(() => this.#expireApproval(stored.id, stored), this.#userAnswerLimitMs);
+    timer.unref?.();
+    stored.expireTimer = timer;
+    this.#approvals.set(stored.id, stored);
     this.#routines.markNeedsAttention(approval.turnId);
     this.#emit({ type: "approval", approval });
+  }
+
+  #expireApproval(requestId: RequestId, pending: PendingApproval): void {
+    if (this.#approvals.get(requestId) !== pending) return;
+    clearTimeout(pending.expireTimer);
+    delete pending.expireTimer;
+    this.#approvals.delete(requestId);
+    this.#routines.markRunningForTurn(pending.approval.turnId);
+    this.#emitInputResolved("approval", pending.id, pending.approval.agentId);
+    if (pending.decide) {
+      pending.decide("decline");
+    } else if (pending.hostedSiteMutation) {
+      const report = (error: unknown) =>
+        Effect.sync(() => this.#emitError("approval_cleanup_failed", error, pending.approval.agentId));
+      Effect.runFork(
+        this.#hostedSites
+          .resolveApproval(
+            pending.hostedSiteMutation,
+            { client: pending.client, id: pending.id, agentId: pending.approval.agentId },
+            "decline",
+          )
+          .pipe(Effect.catch(report), Effect.catchDefect(report)),
+      );
+    } else if (pending.client.running) {
+      try {
+        pending.client.respond(
+          pending.id,
+          approvalReply(
+            pending.method,
+            pending.params,
+            "decline",
+            "This approval request timed out waiting for the user.",
+          ),
+        );
+      } catch (error) {
+        logger.warn("Unable to answer an expired approval", { error: toLogValue(error) });
+      }
+    }
+    this.#emitRuntimeSnapshot();
   }
 
   approvalExecutionThreadId(requestId: RequestId): string | undefined {
@@ -2258,6 +2304,8 @@ export class AttentionRegistry {
   }
 
   #cancelApproval(pending: PendingApproval): void {
+    clearTimeout(pending.expireTimer);
+    delete pending.expireTimer;
     this.#emitInputResolved("approval", pending.id, pending.approval.agentId);
     pending.decide?.("cancel");
     if (pending.decide || !pending.client.running) return;

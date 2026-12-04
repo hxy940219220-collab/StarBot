@@ -161,6 +161,10 @@ const ACP_PROMPT_IMAGE_FIT_BYTES = 1024 * 1024;
 
 const ACP_TURN_STALL_MS = 5 * 60_000;
 
+const ACP_TOOL_STALL_MS = 60 * 60_000;
+
+const ACP_STALL_CHECK_MS = 15_000;
+
 const ACP_MODEL_RETRY_GRACE = 1.2;
 
 const ACP_FIRST_UPDATE_MS = 3 * 60_000;
@@ -1305,6 +1309,7 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
           return yield* providerSync(() => decoder({}));
         turn.stopped = true;
         turn.stop.abort();
+        thread.mcp.abortRunning(turn.id);
         const cancel = providerCall(() => this.#sessionConnection(thread).cancel({ sessionId: thread.id }));
         if (turn.unprompted) {
           turn.abandoned = true;
@@ -3723,6 +3728,8 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
     if (thread.activeTurn !== turn || turn.completing) return;
     if (this.#supportsSessionResume || this.#loadsSessions) thread.needsResume = true;
     turn.abandoned = true;
+    turn.stop.abort();
+    thread.mcp.abortRunning(turn.id);
     if (turn.task) yield* Fiber.interrupt(turn.task);
     yield* this.#completeTurn(thread, turn, status, error);
   });
@@ -3737,23 +3744,31 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
     let answeredAt = 0;
     while (thread.activeTurn === turn && !turn.completing && !turn.stopped) {
       const limit = (this.options.customEndpoint?.(thread.currentModelId)?.stallMs ?? agentLimit) * grace;
+      const before = Date.now();
+      yield* Effect.sleep(Math.min(ACP_STALL_CHECK_MS, limit));
+      const slept = Math.min(ACP_STALL_CHECK_MS, limit);
+      const asleep = Date.now() - before - slept;
+      if (asleep > ACP_STALL_CHECK_MS) {
+        turn.lastActivityAt = Math.min(Date.now(), turn.lastActivityAt + asleep);
+        if (answeredAt > 0) answeredAt = Math.min(Date.now(), answeredAt + asleep);
+      }
+      if (thread.activeTurn !== turn || turn.completing || turn.stopped) return;
       if (this.#flavor.promptOpenForBackgroundTasks) {
         const silentFor = Date.now() - Math.max(turn.lastActivityAt, answeredAt);
-        if (silentFor < limit) {
-          yield* Effect.sleep(limit - silentFor);
-          continue;
-        }
+        if (silentFor < limit) continue;
         if (yield* this.#endIfUnresponsive(thread)) return;
         answeredAt = Date.now();
         if (yield* this.#endSilentTurn(thread, turn)) return;
         continue;
       }
+      if (turn.waitingOnUser > 0) continue;
       const silentFor = Date.now() - turn.lastActivityAt;
-      if (silentFor < limit || turn.toolItems.size > 0 || turn.waitingOnUser > 0) {
-        yield* Effect.sleep(silentFor < limit ? limit - silentFor : limit);
-        continue;
-      }
-      this.emit("diagnostic", `${this.#label} sent nothing for ${silentFor} ms; ending turn ${turn.id}.`);
+      const effectiveLimit = turn.toolItems.size > 0 ? Math.max(limit, ACP_TOOL_STALL_MS) : limit;
+      if (silentFor < effectiveLimit) continue;
+      this.emit(
+        "diagnostic",
+        `${this.#label} sent nothing for ${silentFor} ms (openTools=${turn.toolItems.size}); ending turn ${turn.id}.`,
+      );
       turn.failureCause = "stalled";
       yield* providerCall(() => this.#sessionConnection(thread).cancel({ sessionId: thread.id })).pipe(Effect.ignore);
       yield* this.#abandonTurn(

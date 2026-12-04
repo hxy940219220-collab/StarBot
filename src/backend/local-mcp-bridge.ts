@@ -14,6 +14,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { isString } from "@starbot/contracts/runtime-values";
 import { Deferred, Effect, Exit } from "effect";
+import { stableToolCallId } from "./agent/tool-call-idempotency";
 import { runCauseEffect } from "./effect-boundary";
 import { type McpOperationError, mcpCall, mcpFailure, mcpResult, mcpSync } from "./mcp-effects";
 import { type DynamicToolResult, PROVIDER_STOPPED_WAITING } from "./protocol";
@@ -45,6 +46,7 @@ export interface LocalMcpSession {
   dropped(sentAt: number, limitMs: number): boolean;
   listedWithin(from: number, limitMs: number): boolean;
   renew(): LocalMcpSession["servers"];
+  abortRunning(turnId?: string): void;
   close(): void;
 }
 
@@ -81,6 +83,12 @@ interface BridgeMember {
   namespaces: ReadonlyMap<string, DynamicToolNamespace>;
 }
 
+interface RunningBridgeCall {
+  controller: AbortController;
+  member: BridgeMember;
+  turnId: string;
+}
+
 interface BridgeRoute {
   namespace: DynamicToolNamespace;
   members: BridgeMember[];
@@ -98,7 +106,7 @@ interface BridgeRoute {
     detachAfterMs: number | undefined,
     subagent: boolean,
   ) => Effect.Effect<DynamicToolResult, ProviderClientOperationError>;
-  running: Map<RequestId, AbortController>;
+  running: Map<RequestId, RunningBridgeCall>;
   reached: boolean;
   tokens: string[];
   sentBy: BridgeMember;
@@ -195,8 +203,20 @@ export class LocalMcpBridge {
         current.splice(0, current.length, ...servers());
         return current;
       },
+      abortRunning: (turnId) => {
+        for (const route of routes) {
+          for (const active of route.running.values()) {
+            if (active.member !== member) continue;
+            if (turnId !== undefined && active.turnId !== turnId) continue;
+            active.controller.abort();
+          }
+        }
+      },
       close: () => {
         for (const route of routes) {
+          for (const active of route.running.values()) {
+            if (active.member === member) active.controller.abort();
+          }
           route.members = route.members.filter((candidate) => candidate !== member);
           if (route.members.length > 0) continue;
           for (const token of route.tokens) this.#routes.delete(token);
@@ -352,7 +372,16 @@ export class LocalMcpBridge {
           const abandon = () => abandoned.abort();
           const stopWaiting = () => abandoned.abort(PROVIDER_STOPPED_WAITING);
           extra.signal.addEventListener("abort", stopWaiting, { once: true });
-          route.running.set(extra.requestId, abandoned);
+          const turnId = member.activeTurnId() ?? randomUUID();
+          const meta = extra._meta;
+          const upstreamCallId =
+            (isString(meta?.toolCallId) && meta.toolCallId) ||
+            (isString(meta?.callId) && meta.callId) ||
+            (isString(meta?.toolUseId) && meta.toolUseId) ||
+            null;
+          const callId = stableToolCallId(route.namespace.name, tool.name, params.arguments ?? {}, upstreamCallId);
+          const runningEntry: RunningBridgeCall = { controller: abandoned, member, turnId };
+          route.running.set(extra.requestId, runningEntry);
           const progressToken = extra._meta?.progressToken;
           let progress = 0;
           const keepAlive =
@@ -369,8 +398,8 @@ export class LocalMcpBridge {
               .call(
                 {
                   threadId: member.threadId,
-                  turnId: member.activeTurnId() ?? randomUUID(),
-                  callId: randomUUID(),
+                  turnId,
+                  callId,
                   namespace: route.namespace.name,
                   tool: tool.name,
                   arguments: params.arguments ?? {},
@@ -386,7 +415,7 @@ export class LocalMcpBridge {
               Effect.sync(() => {
                 clearInterval(keepAlive);
                 extra.signal.removeEventListener("abort", stopWaiting);
-                if (route.running.get(extra.requestId) === abandoned) route.running.delete(extra.requestId);
+                if (route.running.get(extra.requestId) === runningEntry) route.running.delete(extra.requestId);
               }),
             ),
           );
@@ -415,7 +444,7 @@ export class LocalMcpBridge {
         for (const message of Array.isArray(body) ? body : body ? [body] : []) {
           const cancelled = CancelledNotificationSchema.safeParse(message);
           const requestId = cancelled.success ? cancelled.data.params.requestId : undefined;
-          if (requestId !== undefined) route.running.get(requestId)?.abort(PROVIDER_STOPPED_WAITING);
+          if (requestId !== undefined) route.running.get(requestId)?.controller.abort(PROVIDER_STOPPED_WAITING);
         }
         mcpResult(yield* Effect.result(mcpCall(() => transport.handleRequest(request, response, body))));
       } catch {
