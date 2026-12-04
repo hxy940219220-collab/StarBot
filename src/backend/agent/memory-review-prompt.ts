@@ -99,6 +99,7 @@ export function memoryReviewPrompt(
     "- Keep only what stays true across chats: the user's preferences, stable facts about the user, their projects and their environment, and plans that the user can ask about later, such as an offer or a deadline. A fact from a task or side thread counts too. Write the date of a plan that ends.",
     "- A lasting rule that the user gives the agent (always, never) is not a memory: the agent keeps it in its Instructions.",
     "- Never keep task progress, logs of completed work (such as a skill that was saved, or its id), the steps of a task, or temporary to-do items.",
+    "- Never store passwords, API keys, access tokens, private keys, recovery codes, payment card numbers, or other sensitive credentials in memories.",
     ...(skillInput
       ? [
           `- How to do one class of task (its steps, commands, format, tone or a technique that worked) is not a memory, also when the user corrected it: the skill rules above decide whether to ${skillInput.automatic ? "save" : "ask to save"} it as a skill.`,
@@ -216,9 +217,25 @@ function reviewedMemories(memories: readonly ReviewMemory[], messages: readonly 
 }
 
 function words(text: string): Set<string> {
-  return new Set(
-    Array.from(text.toLowerCase().matchAll(/[\p{L}\p{N}\p{M}]+/gu), ([word]) => word).filter((word) => word.length > 2),
-  );
+  const result = new Set<string>();
+  for (const [word] of text.toLowerCase().matchAll(/[\p{L}\p{N}\p{M}]+/gu)) {
+    const hanRuns = word.match(/\p{Script=Han}+/gu);
+    if (hanRuns) {
+      for (const run of hanRuns) {
+        const chars = [...run];
+        if (chars.length >= 2) {
+          for (let index = 0; index < chars.length - 1; index += 1) {
+            result.add(`${chars[index]}${chars[index + 1]}`);
+          }
+        }
+      }
+      const nonHan = word.replace(/\p{Script=Han}+/gu, "");
+      if (nonHan.length > 2) result.add(nonHan);
+      continue;
+    }
+    if (word.length > 2) result.add(word);
+  }
+  return result;
 }
 
 function browsingLine(step: UserBrowsingStep): Record<string, string> {

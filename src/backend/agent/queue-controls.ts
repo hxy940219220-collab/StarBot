@@ -27,7 +27,7 @@ import type { MailboxSync } from "./mailbox-sync";
 import type { ProviderRuntime } from "./provider-runtime";
 import { quietTeammateTurnDelivery } from "./routine-quiet-runs";
 import type { RoutineScheduler } from "./routine-scheduler";
-import { providerForAgent } from "./thread-items";
+import { isRequestTimeout, providerForAgent } from "./thread-items";
 
 export interface QueueControlsHooks {
   channelAssignment(deliveryId: string): ChannelAssignment | null;
@@ -332,17 +332,19 @@ export class QueueControls {
       )
       .pipe(
         toQueueOperationFailed,
-        Effect.tapError(() =>
-          this.#mailbox.restoreUnsteered(input.deliveryId, turnId).pipe(
-            toQueueOperationFailed,
-            Effect.andThen(
-              queueStep(() => {
-                this.#mailboxSync.syncMailboxMessages(liveSnapshot());
-                this.#mailboxSync.emitQueue(agent.id);
-                this.#drain.scheduleDrain(agent.id);
-              }),
-            ),
-          ),
+        Effect.tapError((failure) =>
+          isRequestTimeout(failure.cause, "turn/steer")
+            ? Effect.void
+            : this.#mailbox.restoreUnsteered(input.deliveryId, turnId).pipe(
+                toQueueOperationFailed,
+                Effect.andThen(
+                  queueStep(() => {
+                    this.#mailboxSync.syncMailboxMessages(liveSnapshot());
+                    this.#mailboxSync.emitQueue(agent.id);
+                    this.#drain.scheduleDrain(agent.id);
+                  }),
+                ),
+              ),
         ),
       );
     const steering = this.#mailbox.getDelivery(input.deliveryId)?.delivery;

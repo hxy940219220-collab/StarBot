@@ -206,7 +206,7 @@ export class AgentMemories {
       this.#memories
         .list(agentId)
         .filter((memory) => !changed.has(memory.id))
-        .map((memory) => memory.text),
+        .map((memory) => normalizeMemoryText(memory.text)),
     );
     ordered.forEach((operation, index) => {
       if (operation.type === "add" && saved.has(normalizeMemoryText(operation.text))) return;
@@ -316,7 +316,7 @@ export class AgentMemories {
       const args = params.arguments;
       if (!isRecord(args) || !isString(args.text))
         return starBotToolFailure(sourceText("error.backend.memoryTextRequired"));
-      const text = args.text.trim();
+      const text = redactSecrets(args.text.trim()).trim();
       if (!text) return starBotToolFailure(sourceText("error.backend.memoryTextRequired"));
       if (text.length > INPUT_LIMITS.agentMemoryText)
         return starBotToolFailure(
@@ -340,7 +340,10 @@ export class AgentMemories {
           `${sourceText("error.backend.memoryGone")} Call list_memories to read your current memories. To keep the fact, save it without memoryId.`,
         );
       const planned = this.#plannedContext(senderAgentId, params.turnId, params.callId);
-      const duplicateEntry = [...planned.all].find(([key, memory]) => key !== memoryId && memory.text === text);
+      const normalized = normalizeMemoryText(text);
+      const duplicateEntry = [...planned.all].find(
+        ([key, memory]) => key !== memoryId && normalizeMemoryText(memory.text) === normalized,
+      );
       const duplicate = duplicateEntry?.[1];
       const sourceSelection = current ? this.#memories.getSelection(senderAgentId, current.id) : null;
       const duplicateSelection = duplicate ? this.#memories.getSelection(senderAgentId, duplicate.id) : null;

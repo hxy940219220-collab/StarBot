@@ -326,8 +326,10 @@ export class MemoryReview {
       Effect.catch((failure) =>
         Effect.sync(() => {
           if (failure.cause instanceof GenerationUsageLimitError) return;
-          logger.warn("Could not review the agent's memories.", { error: failure.cause });
-        }).pipe(Effect.andThen(this.#saveCursor(conversation))),
+          logger.warn("Could not review the agent's memories; preserving cursor for retry.", {
+            error: failure.cause,
+          });
+        }),
       ),
       Effect.ensuring(
         Effect.suspend(() => {
@@ -357,20 +359,29 @@ export class MemoryReview {
       const { agentId, threadId } = conversation;
       const messages = yield* Effect.try(() => options.chat(agentId, threadId));
       const before = { turns: conversation.turns, cursor: conversation.cursor };
+      const restoreBefore = () => {
+        conversation.turns += before.turns;
+        conversation.cursor = before.cursor;
+      };
       conversation.turns = 0;
       const excerpt = reviewExcerpt(messages, conversation.cursor);
       this.#moveCursor(conversation, messages);
       if (!excerpt.some((message) => message.author === "user")) return yield* this.#saveCursor(conversation);
       const agent = options.listAgents().find((candidate) => candidate.id === agentId);
-      if (!agent || options.stopping()) return;
+      if (!agent || options.stopping()) {
+        restoreBefore();
+        return;
+      }
       const memoryEnabled = agentMemoryEnabled(agent);
       if (!memoryEnabled && !this.#skillLearningOn()) return yield* this.#saveCursor(conversation);
       const model = backgroundModel(agent, yield* options.models(agent));
-      if (options.stopping()) return;
+      if (options.stopping()) {
+        restoreBefore();
+        return;
+      }
       if (!model) return yield* this.#saveCursor(conversation);
       if (!options.profileClients.hasSpare()) {
-        conversation.turns += before.turns;
-        conversation.cursor = before.cursor;
+        restoreBefore();
         conversation.waiting = true;
         return;
       }
@@ -395,17 +406,23 @@ export class MemoryReview {
         browsing.map((step) => redactedStep(step, options.redact)),
       );
       const client = yield* Effect.try(() => options.createProfileClient(agent));
-      const answer = yield* options.profileClients.run(client, (cancelled) =>
-        generateTextWithoutTools(
-          client,
-          withBackgroundEffort(model),
-          prompt,
-          cancelled,
-          options.usageObserver(agent, model),
-        ),
+      const answer = yield* options.profileClients
+        .run(client, (cancelled) =>
+          generateTextWithoutTools(
+            client,
+            withBackgroundEffort(model),
+            prompt,
+            cancelled,
+            options.usageObserver(agent, model),
+          ),
+        )
+        .pipe(Effect.tapError(() => Effect.sync(restoreBefore)));
+      const json = yield* Effect.try(() => extractJsonObject(answer)).pipe(
+        Effect.tapError(() => Effect.sync(restoreBefore)),
       );
-      const json = yield* Effect.try(() => extractJsonObject(answer));
-      const result = yield* Schema.decodeUnknownEffect(MemoryReviewResult)(json);
+      const result = yield* Schema.decodeUnknownEffect(MemoryReviewResult)(json).pipe(
+        Effect.tapError(() => Effect.sync(restoreBefore)),
+      );
       const lastStep = browsing.at(-1);
       if (lastStep) yield* options.browsing?.reviewed(agentId, lastStep.at) ?? Effect.void;
       const operations = memoryEnabled

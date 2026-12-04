@@ -292,6 +292,11 @@ function requestAborted(signal: AbortSignal | undefined) {
   });
 }
 
+const MAX_AGENT_MESSAGE_HOPS = 8;
+const MAX_SEND_MESSAGE_CALLS_PER_TURN = 5;
+const MAX_SEND_MESSAGE_RECIPIENTS_PER_TURN = 8;
+const TURN_SEND_COUNTS_LIMIT = 256;
+
 const AGENT_MEMORY_TOOLS: ReadonlySet<string> = new Set([
   "search_memories",
   "list_memories",
@@ -562,6 +567,8 @@ export class StarBotToolRouter {
   readonly #hooks: StarBotToolRouterHooks;
   readonly #interruptTool: AgentInterruptTool;
   readonly #browserSchemasGiven = new Set<string>();
+
+  readonly #turnSendCounts = new Map<string, { calls: number; recipients: number }>();
 
   constructor(options: StarBotToolRouterOptions) {
     this.#history = new HistoryTools({
@@ -3677,6 +3684,38 @@ export class StarBotToolRouter {
       const [answerTaskId = null] = answerTaskIds.size === 1 ? answerTaskIds : [];
       const taskId = answerTaskId && this.#tasks.threadId(answerTaskId) !== null ? answerTaskId : undefined;
       const messaging = this.#mailbox.answerReturn(answeredRequestIds, recipientValues);
+      const idempotencyKey = toolCallIdempotencyKey(params);
+      const isRetry = this.#mailbox.hasIdempotencyKey(idempotencyKey);
+      let parentHop = 0;
+      let rootRequestId: string | null = null;
+      for (const { delivery } of turnDeliveries) {
+        if (delivery.sender.kind !== "agent") continue;
+        const hopState = this.#mailbox.messageHopState(delivery.messageId);
+        if (hopState.hopCount >= parentHop) {
+          parentHop = hopState.hopCount;
+          rootRequestId = hopState.rootRequestId ?? delivery.messageId;
+        }
+      }
+      const nextHop = parentHop + 1;
+      if (!isRetry && nextHop > MAX_AGENT_MESSAGE_HOPS) {
+        return starBotToolFailure(
+          `Cross-agent message hop limit (${MAX_AGENT_MESSAGE_HOPS}) reached for this request chain. Stop messaging teammates and summarize your progress or ask the user directly.`,
+        );
+      }
+      const turnSendKey = `${senderAgentId}:${params.turnId}`;
+      const turnCounts = this.#turnSendCounts.get(turnSendKey) ?? { calls: 0, recipients: 0 };
+      if (!isRetry) {
+        if (turnCounts.calls >= MAX_SEND_MESSAGE_CALLS_PER_TURN) {
+          return starBotToolFailure(
+            `Per-turn send_message limit (${MAX_SEND_MESSAGE_CALLS_PER_TURN} calls) reached. Consolidate your teammate messages or finish your answer to the user.`,
+          );
+        }
+        if (turnCounts.recipients + recipientValues.length > MAX_SEND_MESSAGE_RECIPIENTS_PER_TURN) {
+          return starBotToolFailure(
+            `Per-turn recipient limit (${MAX_SEND_MESSAGE_RECIPIENTS_PER_TURN} recipients) reached. Narrow your teammate recipients or wait for the next turn.`,
+          );
+        }
+      }
       const text = params.arguments.text;
       const receipt = yield* this.#mailbox
         .enqueue({
@@ -3687,13 +3726,26 @@ export class StarBotToolRouter {
           sourcePaths: paths,
           replyToMessageId: replyTo,
           ...(expectsReply === undefined ? {} : { expectsReply }),
+          hopCount: nextHop,
+          ...(rootRequestId ? { rootRequestId } : {}),
           ...(messaging ? { messaging } : {}),
           ...(messagingReturn ? { messagingReturn } : {}),
           ...(senderTaskId ? { senderTaskId } : {}),
           ...(taskId ? { taskId } : {}),
-          idempotencyKey: toolCallIdempotencyKey(params),
+          idempotencyKey,
         })
         .pipe(toToolOperationFailed);
+      if (!isRetry) {
+        this.#turnSendCounts.set(turnSendKey, {
+          calls: turnCounts.calls + 1,
+          recipients: turnCounts.recipients + recipientValues.length,
+        });
+        while (this.#turnSendCounts.size > TURN_SEND_COUNTS_LIMIT) {
+          const oldest = this.#turnSendCounts.keys().next().value;
+          if (oldest === undefined) break;
+          this.#turnSendCounts.delete(oldest);
+        }
+      }
       const deliveries = yield* Effect.forEach(
         receipt.deliveries,
         (delivery) =>

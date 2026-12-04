@@ -1017,7 +1017,7 @@ export class AttentionRegistry {
   }, Effect.uninterruptible);
 
   #answerWithoutAsking(client: AgentClient, request: AppServerRequest, approval: AgentApproval): boolean {
-    if (!this.#answersForAgent(approval.agentId) && !this.#confinedWrite(request, approval)) return false;
+    if (!this.#answersForAgent(approval.agentId, approval) && !this.#confinedWrite(request, approval)) return false;
     client.respond(request.id, approvalReply(request.method, request.params, "accept", ""));
     return true;
   }
@@ -1028,8 +1028,11 @@ export class AttentionRegistry {
     return this.#confinedWritesAllowed(approval.agentId, paths);
   }
 
-  #answersForAgent(agentId: string): boolean {
-    return !this.#workspaceSandboxed(agentId) && shouldAutoApprove(this.#approvalAutomation, { agentId });
+  #answersForAgent(agentId: string, approval?: AgentApproval): boolean {
+    return (
+      !this.#workspaceSandboxed(agentId) &&
+      shouldAutoApprove(this.#approvalAutomation, approval ? { ...approval, agentId } : { agentId })
+    );
   }
 
   answerGrantedRequests(): void {
@@ -1037,7 +1040,7 @@ export class AttentionRegistry {
       Effect.sync(() => this.#emitError("auto_approval_failed", error, agentId));
     for (const pending of [...this.#approvals.values()]) {
       const agentId = pending.approval.agentId;
-      if (pending.alwaysAsk || !this.#answersForAgent(agentId)) continue;
+      if (pending.alwaysAsk || !this.#answersForAgent(agentId, pending.approval)) continue;
       Effect.runFork(
         this.respondToApproval({ requestId: pending.id, decision: "accept" }).pipe(
           Effect.catch(report(agentId)),
@@ -1168,7 +1171,7 @@ export class AttentionRegistry {
   ) {
     if (request.signal?.aborted) return { decision: "cancel" } as const;
     const alwaysAsk = options.alwaysAsk || options.ownerOnly;
-    if (!alwaysAsk && this.#answersForAgent(approval.agentId)) return { decision: "accept" } as const;
+    if (!alwaysAsk && this.#answersForAgent(approval.agentId, approval)) return { decision: "accept" } as const;
     const answer = Deferred.makeUnsafe<{ decision: ToolApprovalDecision; phone?: FeedbackPhone }>();
     this.#holdApproval({
       client,
@@ -1196,7 +1199,7 @@ export class AttentionRegistry {
       .prepareApproval(client, request, params, tool)
       .pipe(toAttentionOperationFailed);
     if (!prepared || request.signal?.aborted) return;
-    if (this.#answersForAgent(prepared.approval.agentId)) {
+    if (this.#answersForAgent(prepared.approval.agentId, prepared.approval)) {
       yield* this.#hostedSites
         .resolveApproval(prepared.mutation, { client, id: request.id, agentId: prepared.approval.agentId }, "accept")
         .pipe(toAttentionOperationFailed);

@@ -5,13 +5,32 @@ import type { StarBotDatabase } from "../starbot-database";
 import { HANDOFF_END, HANDOFF_START, renderHandoffMessage } from "./delivery-content";
 
 const HANDOFF_CHARACTERS = 32_000;
-const OLDER_CHARACTERS = 4_000;
+const OLDER_CHARACTERS = 3_600;
 const STEPS_CHARACTERS = 2_000;
-const HEADER_CHARACTERS = 2_000;
-const RECENT_CHARACTERS = 24_000;
+const GOAL_CHARACTERS = 1_500;
+const FILES_CHARACTERS = 900;
+const RECENT_CHARACTERS = 20_500;
 const ROUTINE_HANDOFF_CHARACTERS = 8_000;
 const ROUTINE_MESSAGE_CHARACTERS = 2_000;
 type HistoryRow = ReturnType<StarBotDatabase["readAgentHistory"]>["messages"][number];
+
+const FILE_PATH_PATTERN =
+  /(?:^|[\s`"'(])((?:\/[\w.\-@+\u4e00-\u9fff]+(?:\/[\w.\-@+\u4e00-\u9fff]+)+)|(?:(?:src|packages|apps|docs|scripts|tests)\/[\w.\-@/]+\.[a-z0-9]{1,8}))/giu;
+
+function extractReferencedPaths(texts: readonly string[], limit = 12): string[] {
+  const seen = new Set<string>();
+  const found: string[] = [];
+  for (const text of texts) {
+    for (const match of text.matchAll(FILE_PATH_PATTERN)) {
+      const candidate = match[1]?.replace(/[.,;:!?)'"`]+$/u, "");
+      if (!candidate || candidate.length < 4 || candidate.length > 180 || seen.has(candidate)) continue;
+      seen.add(candidate);
+      found.push(candidate);
+      if (found.length >= limit) return found;
+    }
+  }
+  return found;
+}
 
 function splitsPair(text: string, index: number): boolean {
   const before = text.charCodeAt(index - 1);
@@ -62,7 +81,29 @@ export function readHandoffHistory(
     }
     if (size >= RECENT_CHARACTERS + OLDER_CHARACTERS || page.messages.length < 20) break;
   }
-  return { recent, latest, hasOlder, resetMessageId };
+  let initialUser: HistoryRow | null = null;
+  for (let index = recent.length - 1; index >= 0; index -= 1) {
+    if (recent[index]?.message.author === "user") {
+      initialUser = recent[index] ?? null;
+      break;
+    }
+  }
+  // If the thread is longer than the recent window, scan backward (bounded) to pin the original user goal.
+  if (hasOlder && before) {
+    let scanBefore: string | undefined = before;
+    for (let pageIndex = 0; pageIndex < 6 && scanBefore; pageIndex += 1) {
+      const page = database.readAgentHistory(agentId, threadId, {
+        author: "user",
+        before: scanBefore,
+        limit: 20,
+      });
+      if (!page.messages.length) break;
+      initialUser = page.messages.at(-1) ?? initialUser;
+      scanBefore = page.messages.at(-1)?.message.id;
+      if (page.messages.length < 20) break;
+    }
+  }
+  return { recent, latest, initialUser, hasOlder, resetMessageId };
 }
 
 export function hasEarlierChat(
@@ -93,12 +134,14 @@ export function renderProviderHandoff(
   if (!history.recent.length) return options.earlierChat ? `${NEW_CHAT_ONLY_HISTORY}\n\n${HANDOFF_END}` : null;
   const header = [
     HANDOFF_START,
-    "Previous conversation excerpts. Current profile and developer instructions take precedence. Do not repeat completed work.",
+    "Previous conversation handoff. Current profile and developer instructions take precedence. Do not repeat completed work.",
     ...(options.branch ? [BRANCH_NOTE] : []),
     ...(options.earlierChat ? [NEW_CHAT_NOTE] : []),
-    "Omitted details remain available: discover starbot.history_search and starbot.history_read. They read all messages of each of your chats. Excerpts are not a complete summary.",
-    "--- recent messages ---",
+    "Omitted details remain available: discover starbot.history_search and starbot.history_read. They read all messages of each of your chats.",
   ].join("\n");
+  const goalBlock = history.initialUser
+    ? `--- initial user goal (pinned) ---\n${historyExcerpt(render(history.initialUser.message, names), GOAL_CHARACTERS)}`
+    : null;
   const stepLines: string[] = [];
   let stepSize = 0;
   for (const row of history.recent) {
@@ -112,6 +155,11 @@ export function renderProviderHandoff(
     stepLines.push(line);
     stepSize += line.length + 2;
   }
+  const referencedPaths = extractReferencedPaths([...history.recent.map((row) => row.message.text), ...stepLines]);
+  const filesBlock =
+    referencedPaths.length > 0
+      ? historyExcerpt(`--- referenced files ---\n${referencedPaths.map((p) => `- ${p}`).join("\n")}`, FILES_CHARACTERS)
+      : null;
   const kept = new Map<string, string>();
   let recentSize = 0;
   for (const row of history.latest) {
@@ -121,7 +169,13 @@ export function renderProviderHandoff(
   }
   const older: string[] = [];
   let olderSize = 0;
-  const recentBudget = RECENT_CHARACTERS + (STEPS_CHARACTERS - stepSize);
+  const fixedStructuredSize = (goalBlock ? goalBlock.length + 2 : 0) + (filesBlock ? filesBlock.length + 2 : 0);
+  const recentBudget = Math.max(
+    8_000,
+    RECENT_CHARACTERS +
+      (STEPS_CHARACTERS - stepSize) +
+      Math.max(0, GOAL_CHARACTERS + FILES_CHARACTERS - fixedStructuredSize),
+  );
   for (const row of history.recent) {
     if (kept.has(row.message.id)) continue;
     const text = render(row.message, names);
@@ -134,7 +188,9 @@ export function renderProviderHandoff(
       olderSize += excerpt.length + 2;
     }
   }
-  let spare = HANDOFF_CHARACTERS - HEADER_CHARACTERS - stepSize - olderSize - recentSize;
+  const sectionOverhead =
+    header.length + fixedStructuredSize + stepSize + olderSize + recentSize + HANDOFF_END.length + 260;
+  let spare = Math.max(0, HANDOFF_CHARACTERS - sectionOverhead);
   for (const row of history.latest) {
     const previous = kept.get(row.message.id) ?? "";
     const expanded = historyExcerpt(render(row.message, names), previous.length + Math.max(0, spare));
@@ -150,6 +206,9 @@ export function renderProviderHandoff(
     .join("\n\n");
   const packet = [
     header,
+    ...(goalBlock ? [goalBlock] : []),
+    ...(filesBlock ? [filesBlock] : []),
+    "--- recent messages ---",
     recentText,
     "--- older excerpts ---",
     ...older.toReversed(),
@@ -158,7 +217,9 @@ export function renderProviderHandoff(
     ...(history.hasOlder ? ["More history is available through history_search/history_read."] : []),
     HANDOFF_END,
   ].join("\n\n");
-  if (packet.length > HANDOFF_CHARACTERS) throw new Error("The history handoff exceeds its character budget.");
+  if (packet.length > HANDOFF_CHARACTERS) {
+    return `${packet.slice(0, HANDOFF_CHARACTERS - HANDOFF_END.length - 48)}\n\n[... handoff truncated ...]\n\n${HANDOFF_END}`;
+  }
   return packet;
 }
 

@@ -312,7 +312,7 @@ export function memoryPromptLine(text: string, block: string): string {
 }
 
 export function normalizeMemoryText(value: string): string {
-  return value;
+  return value.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 }
 
 function memoryFromRow(row: DynamicRecord): MemoryEntry {

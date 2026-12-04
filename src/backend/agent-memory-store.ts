@@ -281,7 +281,23 @@ export class AgentMemoryStore extends MemoryStore {
         )
         .all(expression, agentId, limit + 1),
     ).map((row) => requiredStringColumn(row, "memory_id"));
-    const unindexed = [...new Set(terms)].map(unindexedTermMatcher);
+    // Expand CJK/Han runs into bigrams so Chinese queries match partial terms despite unicode61 FTS tokenization.
+    const cjkBigrams: string[] = [];
+    for (const term of terms) {
+      const hanRuns = term.match(/\p{Script=Han}+/gu);
+      if (!hanRuns) continue;
+      for (const run of hanRuns) {
+        const chars = [...run];
+        if (chars.length === 1) {
+          cjkBigrams.push(run);
+        } else {
+          for (let index = 0; index < chars.length - 1 && cjkBigrams.length < 24; index += 1) {
+            cjkBigrams.push(`${chars[index]}${chars[index + 1]}`);
+          }
+        }
+      }
+    }
+    const unindexed = [...new Set([...terms, ...cjkBigrams])].map(unindexedTermMatcher);
     const ids =
       indexed.length > limit
         ? indexed
@@ -291,14 +307,24 @@ export class AgentMemoryStore extends MemoryStore {
               ...databaseRows(
                 this.database.connection
                   .prepare(
-                    `SELECT memory_id, text FROM projection_agent_memories
+                    `SELECT memory_id, text, updated_at FROM projection_agent_memories
        WHERE agent_id = ? AND (${unindexed.map(() => "text LIKE ?").join(" OR ")})
        ORDER BY updated_at DESC, memory_id`,
                   )
                   .all(agentId, ...unindexed.map(({ term }) => `%${term}%`)),
               )
-                .filter((row) => unindexed.some(({ pattern }) => pattern.test(requiredStringColumn(row, "text"))))
-                .map((row) => requiredStringColumn(row, "memory_id")),
+                .map((row) => {
+                  const text = requiredStringColumn(row, "text");
+                  const score = unindexed.reduce((sum, { pattern }) => sum + (pattern.test(text) ? 1 : 0), 0);
+                  return {
+                    id: requiredStringColumn(row, "memory_id"),
+                    updatedAt: requiredStringColumn(row, "updated_at"),
+                    score,
+                  };
+                })
+                .filter((row) => row.score > 0)
+                .sort((left, right) => right.score - left.score || right.updatedAt.localeCompare(left.updatedAt))
+                .map((row) => row.id),
             ]),
           ].slice(0, limit + 1);
     const result: AgentMemorySearchResult = { memories: [], hasMore: ids.length > limit };

@@ -56,9 +56,9 @@ import { routineNameInLimit } from "./database/legacy-conversation-message";
 import { mailboxReactionRowKey } from "./database/mailbox-projection";
 import { MailboxDeliveryGate } from "./mailbox-delivery-gate";
 import { runIdOrigins } from "./message-run-ids";
-import type { StarBotDatabase } from "./starbot-database";
 import { isRecord } from "./protocol";
 import { recordRestartActivity } from "./restart-activity";
+import type { StarBotDatabase } from "./starbot-database";
 
 const MAX_ATTACHMENTS = INPUT_LIMITS.attachments;
 const FAILED_REQUEST_REASON_LIMIT = 2_000;
@@ -94,6 +94,8 @@ interface StoredMessage {
   voiceRecording?: StoredAttachment;
   replyToMessageId: string | null;
   expectsReply?: false;
+  hopCount?: number;
+  rootRequestId?: string;
   welcome?: true;
   agentSetup?: true;
   createdAt: string;
@@ -204,6 +206,8 @@ interface EnqueueInput {
   text: string;
   replyToMessageId?: string | null;
   expectsReply?: boolean | undefined;
+  hopCount?: number;
+  rootRequestId?: string;
   welcome?: boolean;
   agentSetup?: boolean;
   draftIds?: string[];
@@ -671,6 +675,8 @@ export class MailboxStore {
         ...(voiceRecording ? { voiceRecording } : {}),
         replyToMessageId: input.replyToMessageId ?? null,
         ...(input.expectsReply === false ? { expectsReply: false as const } : {}),
+        ...(typeof input.hopCount === "number" && input.hopCount > 0 ? { hopCount: input.hopCount } : {}),
+        ...(input.rootRequestId ? { rootRequestId: input.rootRequestId } : {}),
         ...(input.welcome ? { welcome: true as const } : {}),
         ...(input.agentSetup ? { agentSetup: true as const } : {}),
         createdAt,
@@ -3121,6 +3127,19 @@ export class MailboxStore {
     }
   }, Effect.uninterruptible).bind(this);
 
+  messageHopState(messageId: string): { hopCount: number; rootRequestId: string | null } {
+    const message = this.#state.messages.find((candidate) => candidate.id === messageId);
+    if (!message) return { hopCount: 0, rootRequestId: null };
+    return {
+      hopCount: message.hopCount ?? (message.sender.kind === "agent" ? 1 : 0),
+      rootRequestId: message.rootRequestId ?? (message.sender.kind === "agent" ? message.id : null),
+    };
+  }
+
+  hasIdempotencyKey(key: string): boolean {
+    return Object.hasOwn(this.#state.idempotency, key);
+  }
+
   restoreUnsteered = Effect.fn("MailboxStore.restoreUnsteered")(function* (
     this: MailboxStore,
     deliveryId: string,
@@ -3128,7 +3147,8 @@ export class MailboxStore {
   ): Effect.fn.Return<void, StoredStateFailure> {
     try {
       const delivery = this.#state.deliveries.find((candidate) => candidate.id === deliveryId);
-      if (!delivery || delivery.turnId !== turnId || delivery.status === "queued" || delivery.status === "cancelled") {
+      // Only revert an unconfirmed steer in "starting"; never resurrect running/completed/failed/interrupted deliveries.
+      if (!delivery || delivery.turnId !== turnId || delivery.status !== "starting") {
         return;
       }
       Object.assign(delivery, { status: "queued", turnId: null, error: null });

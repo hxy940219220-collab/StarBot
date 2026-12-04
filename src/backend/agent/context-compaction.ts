@@ -29,6 +29,8 @@ interface ThreadContextBudget {
   awaitingUsage: boolean;
   compactionResultTokens: number | null;
   repeatedCompactions: number;
+  stoppedAt: number | null;
+  stoppedTokens: number | null;
 }
 
 const logger = createStarBotLogger("context-compaction");
@@ -38,6 +40,7 @@ const INEFFECTIVE_COMPACTION_SHARE = CONTEXT_COMPACTION_THRESHOLD - 0.1;
 const INEFFECTIVE_COMPACTION_LIMIT = 2;
 const FAILED_COMPACTION_LIMIT = 2;
 const REPEATED_COMPACTION_LIMIT = 2;
+const COMPACTION_STOP_COOLDOWN_MS = 10 * 60_000;
 
 function minimumGrowth(contextWindow: number): number {
   return Math.max(1_024, Math.floor(contextWindow * 0.05));
@@ -56,16 +59,53 @@ function unknownBudget(): ThreadContextBudget {
     awaitingUsage: false,
     compactionResultTokens: null,
     repeatedCompactions: 0,
+    stoppedAt: null,
+    stoppedTokens: null,
   };
 }
 
 function stopped(budget: ThreadContextBudget): boolean {
-  return (
-    budget.ineffectiveCompactions >= INEFFECTIVE_COMPACTION_LIMIT || budget.failedCompactions >= FAILED_COMPACTION_LIMIT
-  );
+  const halted =
+    budget.ineffectiveCompactions >= INEFFECTIVE_COMPACTION_LIMIT ||
+    budget.failedCompactions >= FAILED_COMPACTION_LIMIT;
+  if (!halted) return false;
+  // Recover from a compaction latch after cooldown or substantial context growth instead of deadlocking forever.
+  const cooledDown = budget.stoppedAt !== null && Date.now() - budget.stoppedAt >= COMPACTION_STOP_COOLDOWN_MS;
+  const grewFurther =
+    budget.stoppedTokens !== null &&
+    budget.contextWindow > 1 &&
+    budget.usedTokens >= budget.stoppedTokens + minimumGrowth(budget.contextWindow) * 2;
+  if (cooledDown || grewFurther) {
+    budget.ineffectiveCompactions = 0;
+    budget.failedCompactions = 0;
+    budget.stoppedAt = null;
+    budget.stoppedTokens = null;
+    return false;
+  }
+  return true;
 }
 const RETRY_COMPACTION_SHARE = 0.5;
-const CHARACTERS_PER_TOKEN = 4;
+// Bilingual (CJK + Latin) conservative average: Chinese is ~1-1.5 chars/token while English is ~4 chars/token.
+const CHARACTERS_PER_TOKEN = 2.5;
+const MAX_CONTEXT_INPUT_CHARACTERS = 80_000;
+
+export function estimateTextTokens(text: string): number {
+  if (!text) return 0;
+  let cjk = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (
+      (code >= 0x4e00 && code <= 0x9fff) ||
+      (code >= 0x3400 && code <= 0x4dbf) ||
+      (code >= 0x3040 && code <= 0x30ff) ||
+      (code >= 0xac00 && code <= 0xd7af)
+    ) {
+      cjk += 1;
+    }
+  }
+  const other = text.length - cjk;
+  return Math.ceil(cjk * 0.85 + other / 4);
+}
 const CONTEXT_COMPACTION_TIMEOUT_MS = 120_000;
 const CONTEXT_COMPACTION_RUN_FACTOR = 10;
 export const USAGE_CHANGE_DELAY_MS = 250;
@@ -339,6 +379,8 @@ export class ContextCompaction {
       awaitingUsage: false,
       compactionResultTokens: null,
       repeatedCompactions: 0,
+      stoppedAt: null,
+      stoppedTokens: null,
     };
     budget.usedTokens = usedTokens;
     budget.contextWindow = contextWindow;
@@ -355,7 +397,11 @@ export class ContextCompaction {
       budget.pending = false;
       budget.lastCompactedTokens = null;
       budget.failedCompactions = 0;
-      if (usedTokens / contextWindow < INEFFECTIVE_COMPACTION_SHARE) budget.ineffectiveCompactions = 0;
+      if (usedTokens / contextWindow < INEFFECTIVE_COMPACTION_SHARE) {
+        budget.ineffectiveCompactions = 0;
+        budget.stoppedAt = null;
+        budget.stoppedTokens = null;
+      }
       return;
     }
     if (budget.phase !== "idle") return;
@@ -436,12 +482,15 @@ export class ContextCompaction {
       contextWindow: budget.contextWindow,
       ineffectiveCompactions: budget.ineffectiveCompactions,
     });
-    if (budget.ineffectiveCompactions === INEFFECTIVE_COMPACTION_LIMIT)
+    if (budget.ineffectiveCompactions === INEFFECTIVE_COMPACTION_LIMIT) {
+      budget.stoppedAt = Date.now();
+      budget.stoppedTokens = budget.usedTokens;
       this.#emitError(
         "context_compaction_ineffective",
         sourceText("error.backend.contextCompactionIneffective", { percent: String(percent) }),
         agentId,
       );
+    }
   }
 
   #countFailure(threadId: string, agentId: string): void {
@@ -449,13 +498,18 @@ export class ContextCompaction {
     if (!budget) return;
     budget.failedCompactions += 1;
     logger.warn("A compaction failed.", { failedCompactions: budget.failedCompactions });
-    if (budget.failedCompactions === FAILED_COMPACTION_LIMIT)
+    if (budget.failedCompactions === FAILED_COMPACTION_LIMIT) {
+      budget.stoppedAt = Date.now();
+      budget.stoppedTokens = budget.usedTokens;
       this.#emitError("context_compaction_stopped", sourceText("error.backend.contextCompactionStopped"), agentId);
+    }
   }
 
   contextInputCharacters(threadId: string): number {
     const budget = this.#budgets.get(threadId);
-    return budget && budget.contextWindow > 1 ? Math.min(120_000, Math.floor(budget.contextWindow * 2)) : 120_000;
+    return budget && budget.contextWindow > 1
+      ? Math.min(MAX_CONTEXT_INPUT_CHARACTERS, Math.floor(budget.contextWindow * 0.75))
+      : MAX_CONTEXT_INPUT_CHARACTERS;
   }
 
   reserve(
