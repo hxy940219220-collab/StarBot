@@ -2,6 +2,11 @@ import type { AgentProvider } from "../agent-client";
 
 const DELAYS_MS: readonly number[] = [5 * 60_000, 15 * 60_000, 30 * 60_000];
 
+function withJitter(ms: number): number {
+  const factor = 0.8 + Math.random() * 0.4;
+  return Math.max(1_000, Math.round(ms * factor));
+}
+
 export interface RoutineStartRetryOptions {
   retry(deliveryId: string, agentId: string, provider: AgentProvider): void;
 }
@@ -35,7 +40,7 @@ export class RoutineStartRetry {
       if (wait?.timer !== timer) return;
       wait.timer = null;
       this.#retry(deliveryId, agentId, provider);
-    }, delayMs);
+    }, withJitter(delayMs));
     timer.unref?.();
     this.#waits.set(deliveryId, { agentId, provider, attempts: attempts + 1, timer });
     return true;

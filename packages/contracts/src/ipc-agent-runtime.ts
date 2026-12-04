@@ -218,6 +218,7 @@ function isAgentContextState(value: unknown): value is AgentContextState {
 }
 
 export interface AgentRuntimeSnapshot {
+  snapshotSeq?: number;
   contextStates?: AgentContextState[];
   threadContextStates?: AgentContextState[];
   agents: AgentRuntimeRosterEntry[];
@@ -246,6 +247,8 @@ export interface AgentRuntimeSnapshot {
 export function isAgentRuntimeSnapshot(value: unknown): value is AgentRuntimeSnapshot {
   if (!isDynamicRecord(value)) return false;
   return (
+    (value.snapshotSeq === undefined ||
+      (typeof value.snapshotSeq === "number" && Number.isSafeInteger(value.snapshotSeq) && value.snapshotSeq >= 0)) &&
     (value.contextStates === undefined ||
       (Array.isArray(value.contextStates) &&
         value.contextStates.length <= INPUT_LIMITS.agents &&

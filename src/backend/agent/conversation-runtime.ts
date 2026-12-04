@@ -15,8 +15,8 @@ import type { AgentStore } from "../agent-store";
 import { isTurnEndEvent, withoutQueuePositions } from "../database/conversation-writer";
 import { withTransaction } from "../database/sqlite-transaction";
 import { MAILBOX_CONVERSATION_MESSAGE_LIMIT } from "../mailbox-store";
-import type { StarBotDatabase } from "../starbot-database";
 import { perfCount, perfTimed } from "../perf-probe-hooks";
+import type { StarBotDatabase } from "../starbot-database";
 import { conversationContentSignature } from "./delivery-content";
 
 interface TransactionScope {
@@ -776,6 +776,11 @@ export class ConversationRuntime {
 
   forgetExecutionThread(threadId: string): void {
     this.#forgottenExecutionThreads.add(threadId);
+    while (this.#forgottenExecutionThreads.size > 512) {
+      const oldest = this.#forgottenExecutionThreads.values().next().value;
+      if (oldest === undefined) break;
+      this.#forgottenExecutionThreads.delete(oldest);
+    }
     this.#taskThreads.delete(threadId);
     this.#channelThreads.delete(threadId);
     this.#executionSnapshots.delete(threadId);

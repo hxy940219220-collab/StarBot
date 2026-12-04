@@ -222,7 +222,8 @@ export class UsageLimitGate {
     const now = Date.now();
     const last = this.#refusals.get(key);
     const count = !last || last.endsAt + REFUSED_CREDENTIAL_HOLD_MAX_MS < now ? 1 : held ? last.count : last.count + 1;
-    const hold = Math.min(REFUSED_CREDENTIAL_HOLD_MAX_MS, PROVIDER_FAILURE_HOLD_MS * 2 ** (count - 1));
+    const baseHold = Math.min(REFUSED_CREDENTIAL_HOLD_MAX_MS, PROVIDER_FAILURE_HOLD_MS * 2 ** (count - 1));
+    const hold = Math.max(1_000, Math.round(baseHold * (0.8 + Math.random() * 0.4)));
     this.#refusals.set(key, { count, endsAt: Math.max(last?.endsAt ?? 0, now + hold) });
     return hold;
   }

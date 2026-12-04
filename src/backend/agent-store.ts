@@ -77,9 +77,9 @@ import { ProfileCreationRecovery } from "./agent/profile-creation-recovery";
 import { isEmptyStoredFile, parseStoredJson, writeFileAtomically } from "./atomic-json-file";
 import { automationRoot } from "./automation-command";
 import type { AgentModelChange } from "./database/agent-roster";
-import { type StarBotDatabase, type ProviderSession, stableThreadId } from "./starbot-database";
 import { isPathInside } from "./path-containment";
 import { isRecord } from "./protocol";
+import { type ProviderSession, type StarBotDatabase, stableThreadId } from "./starbot-database";
 import { StoredStateFailure, storedIO, storedSync } from "./stored-state-effects";
 
 type StoredAgent = AgentSummary & { access: AgentAccess; computerUse: boolean };
@@ -945,18 +945,24 @@ export class AgentStore {
       yield* writeFileAtomically(target, image.bytes).pipe(
         Effect.mapError(({ cause }) => new StoredStateFailure({ cause })),
       );
-      agent.avatarUrl = agentAvatarUrl(agent.id, version, image.mimeType);
-      agent.updatedAt = new Date().toISOString();
+      // Guard against concurrent agent deletion while avatar I/O was in flight.
+      const liveAgent = this.#state.agents.find((candidate) => candidate.id === agentId);
+      if (!liveAgent) {
+        yield* storedIO(() => rm(directory, AGENT_FILES_REMOVAL).catch(() => undefined));
+        return this.#requireAgent(agentId);
+      }
+      liveAgent.avatarUrl = agentAvatarUrl(liveAgent.id, version, image.mimeType);
+      liveAgent.updatedAt = new Date().toISOString();
       try {
         this.#persist("agent.avatar-updated");
       } catch (error) {
-        agent.avatarUrl = previousAvatarUrl;
-        agent.updatedAt = previousUpdatedAt;
+        liveAgent.avatarUrl = previousAvatarUrl;
+        liveAgent.updatedAt = previousUpdatedAt;
         yield* storedIO(() => rm(target, { force: true }));
         throw error;
       }
       if (previous) yield* storedIO(() => rm(previous.path, { force: true }).catch(() => undefined));
-      return { ...agent };
+      return { ...liveAgent };
     } catch (cause) {
       return yield* new StoredStateFailure({ cause });
     }
@@ -982,6 +988,11 @@ export class AgentStore {
     try {
       validateAgentId(id);
       const agent = this.#state.agents.find((candidate) => candidate.id === id);
+      const legacyId = this.#unclaimedLegacyId(id);
+      // Commit atomic DB removal first so a transient filesystem EBUSY/crash never leaves a half-deleted zombie agent.
+      const remaining = this.#state.agents.filter((candidate) => candidate.id !== id);
+      this.#database.hardDeleteAgent(`agents:hard-delete:${randomUUID()}`, id, agent?.threadId ?? null, remaining);
+      this.#state.agents = remaining;
       for (const path of [
         join(this.#avatarsRoot, id),
         `${join(this.#avatarsRoot, id)}.starbot-stage`,
@@ -992,14 +1003,10 @@ export class AgentStore {
       }
       yield* storedIO(() => rm(this.#duplicationMarkerPath(id), { force: true }));
       const legacyPaths = [join(this.#legacyAgentsRoot, id)];
-      const legacyId = this.#unclaimedLegacyId(id);
       if (legacyId !== null) {
         legacyPaths.push(join(this.#avatarsRoot, legacyId), join(this.#legacyAgentsRoot, legacyId));
       }
       for (const path of legacyPaths) yield* storedIO(() => rm(path, AGENT_FILES_REMOVAL));
-      const remaining = this.#state.agents.filter((candidate) => candidate.id !== id);
-      this.#database.hardDeleteAgent(`agents:hard-delete:${randomUUID()}`, id, agent?.threadId ?? null, remaining);
-      this.#state.agents = remaining;
       return agent ? { ...agent } : null;
     } catch (cause) {
       return yield* new StoredStateFailure({ cause });
@@ -1504,20 +1511,19 @@ export class AgentStore {
   #restoreRosterFromEvents(): void {
     const replayed = this.#database.latestRosterAgents();
     if (replayed.length === 0) return;
-    const readable: StoredAgent[] = [];
+    const present = new Set(this.#state.agents.map((agent) => agent.id));
+    let missingCount = 0;
     for (const value of replayed) {
       const read = readStoredAgent(value);
       if ("unreadable" in read) continue;
-      readable.push(normalizeStoredAgent(read.agent));
+      if (!present.has(read.agent.id)) missingCount += 1;
     }
-    const present = new Set(this.#state.agents.map((agent) => agent.id));
-    const restored = readable.filter((agent) => !present.has(agent.id));
-    if (restored.length === 0) return;
-    const dropped = replayed.length - readable.length;
-    if (dropped > 0) logger.warn("Agent profiles in the roster event log cannot be read.", dropped);
-    this.#state = { ...this.#state, agents: [...this.#state.agents, ...restored] };
-    this.#persist("agents.replaced");
-    logger.warn("Agents were restored to the roster from the event log.", restored.length);
+    if (missingCount > 0) {
+      logger.warn(
+        "Detected roster event entries absent from projection_agents; skipping auto-resurrection to protect deleted agents.",
+        missingCount,
+      );
+    }
   }
 
   #resetClaudeFastModeOnce(): void {

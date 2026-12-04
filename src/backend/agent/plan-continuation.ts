@@ -315,6 +315,7 @@ export class PlanContinuation {
     deliveryIds: readonly string[];
     plan: ConversationPlan | null;
     earlierPlan: ConversationPlan | null;
+    persistedTurnCount?: number;
   }): ({ kind: ContinuationKind } & ContinuationCount) | null {
     return this.#afterFailure("compaction", input);
   }
@@ -325,6 +326,7 @@ export class PlanContinuation {
     deliveryIds: readonly string[];
     plan: ConversationPlan | null;
     earlierPlan: ConversationPlan | null;
+    persistedTurnCount?: number;
   }): ({ kind: ContinuationKind } & ContinuationCount) | null {
     return this.#afterFailure("providerExit", input);
   }
@@ -337,6 +339,7 @@ export class PlanContinuation {
       deliveryIds: readonly string[];
       plan: ConversationPlan | null;
       earlierPlan: ConversationPlan | null;
+      persistedTurnCount?: number;
     },
   ): ({ kind: ContinuationKind } & ContinuationCount) | null {
     const key = laneKey(input.agentId, input.taskId);
@@ -344,7 +347,7 @@ export class PlanContinuation {
     this.#chains.delete(key);
     const chained =
       previous !== undefined && input.deliveryIds.some((deliveryId) => previous.deliveryIds.has(deliveryId));
-    const count = chained ? previous.count : 0;
+    const count = Math.max(chained ? previous.count : 0, input.persistedTurnCount ?? 0);
     if (count >= this.#limit || (chained && previous.failureContinued)) return null;
     const plan = input.plan ?? (chained ? previous.plan : null);
     const earlierSteps = chained

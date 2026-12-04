@@ -169,7 +169,6 @@ export const FAILOVER_CAUSES: ReadonlySet<CauseCode> = new Set([
   "timeout",
   "empty_answer",
   "model_not_found",
-  "invalid_request",
 ]);
 
 const CODEX_SAFETY_BLOCKS: ReadonlySet<string> = new Set(["cyberPolicy", "misalignmentPolicyViolation"]);
@@ -645,6 +644,7 @@ export class TurnLifecycle {
         if (failover) this.#showFailoverError(turn.agentId, turn.threadId, failover);
         else if (compactionFailure) this.#showFailoverError(turn.agentId, turn.threadId, compactionFailure);
         this.#showKeptSafetyBlock(turn.agentId, turnId);
+        this.#dropTurnBookkeeping(turnId);
         continue;
       }
       this.#attention.clearForTurn(turn.threadId, turnId, false);
@@ -667,6 +667,17 @@ export class TurnLifecycle {
 
   hasEnded(turnId: string): boolean {
     return this.#endedTurns.has(turnId);
+  }
+
+  #dropTurnBookkeeping(turnId: string): void {
+    this.#turnErrors.delete(turnId);
+    this.#turnCauses.delete(turnId);
+    this.#limitedTurns.delete(turnId);
+    this.#quietStops.delete(turnId);
+    this.#safetyBlockedTurns.delete(turnId);
+    for (const [itemId, ownerTurnId] of this.#itemTurns) {
+      if (ownerTurnId === turnId) this.#itemTurns.delete(itemId);
+    }
   }
 
   forgetEnded(turnId: string): void {
@@ -1196,7 +1207,14 @@ export class TurnLifecycle {
     const turnId = getString(params, "turnId");
     const itemId = getString(params, "itemId");
     const delta = notification.method === "item/reasoning/summaryPartAdded" ? "\n\n" : getString(params, "delta");
-    if (!turnId || !itemId || delta === null || this.#compaction.isCompactionTurn(threadId, turnId)) return;
+    if (
+      !turnId ||
+      !itemId ||
+      delta === null ||
+      this.#endedTurns.has(turnId) ||
+      this.#compaction.isCompactionTurn(threadId, turnId)
+    )
+      return;
     this.#itemTurns.set(itemId, turnId);
     const publicThreadId = this.#conversation.publicThreadId(agentId, threadId);
     const snapshot = this.#conversation.ensureSnapshot(agentId, publicThreadId);

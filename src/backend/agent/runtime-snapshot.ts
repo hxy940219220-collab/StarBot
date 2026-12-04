@@ -14,12 +14,14 @@ import {
   ROUTINE_QUIET_ANSWER_ITEM_TYPE,
 } from "@starbot/contracts/ipc";
 import type { MailboxStore } from "../mailbox-store";
-import type { StarBotDatabase } from "../starbot-database";
 import { perfTimed } from "../perf-probe-hooks";
+import type { StarBotDatabase } from "../starbot-database";
 import type { AttentionRegistry } from "./attention-registry";
 import type { ConversationRuntime } from "./conversation-runtime";
 import type { TurnLifecycle } from "./turn-lifecycle";
 import type { UsageLimitGate } from "./usage-limit-gate";
+
+let nextRuntimeSnapshotSeq = 1;
 
 export function compactRuntimeQuestion(
   question: AgentPromptQuestion,
@@ -217,6 +219,7 @@ function buildRuntimeSnapshotNow({
     }
   }
   return fitRuntimeSnapshot({
+    snapshotSeq: nextRuntimeSnapshotSeq++,
     agents: runtimeAgents,
     activeTurns,
     work: mailbox.listRuntimeWork(

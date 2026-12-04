@@ -62,6 +62,14 @@ const LISTED_TIMES_KEPT = 16;
 
 const LOCAL_MCP_KEEP_ALIVE_MS = 95_000;
 
+const LOCAL_MCP_MAX_TEXT_OUTPUT_CHARS = 64_000;
+
+function boundToolOutputText(text: string): string {
+  if (text.length <= LOCAL_MCP_MAX_TEXT_OUTPUT_CHARS) return text;
+  const notice = `\n\n[... output truncated from ${text.length} to ${LOCAL_MCP_MAX_TEXT_OUTPUT_CHARS} characters; request a smaller range or paginate ...]`;
+  return `${text.slice(0, LOCAL_MCP_MAX_TEXT_OUTPUT_CHARS - notice.length)}${notice}`;
+}
+
 function keepIdleConnections(server: HttpServer): HttpServer {
   server.keepAliveTimeout = LOCAL_MCP_KEEP_ALIVE_MS;
   const inFlight = new WeakMap<object, number>();
@@ -422,7 +430,7 @@ export class LocalMcpBridge {
           const content: CallToolResult["content"] = [];
           for (const item of result.contentItems) {
             if (item.type === "inputText") {
-              content.push({ type: "text", text: item.text });
+              content.push({ type: "text", text: boundToolOutputText(item.text) });
               continue;
             }
             const [, mimeType, data] = item.imageUrl.match(/^data:([^;]+);base64,(.+)$/s) ?? [];

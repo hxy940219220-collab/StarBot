@@ -1,7 +1,7 @@
 import type { AgentEvent, ConversationSnapshot } from "@starbot/contracts/ipc";
 import { createStarBotLogger, toLogValue } from "@starbot/logging";
-import type { StarBotDatabase, StreamingMessageWrite } from "../starbot-database";
 import { perfCount } from "../perf-probe-hooks";
+import type { StarBotDatabase, StreamingMessageWrite } from "../starbot-database";
 import type { ConversationRuntime } from "./conversation-runtime";
 
 const logger = createStarBotLogger("delta-buffer");
@@ -68,13 +68,23 @@ export class DeltaBuffer {
     perfCount("delta.buffered");
     const key = `${delta.externalThreadId}:${delta.turnId}:${delta.messageId}`;
     const existing = this.#pending.get(key);
+    const addedBytes = Buffer.byteLength(delta.text, "utf8");
     if (existing) {
+      // Cap buffered bytes during prolonged DB/disk failure to prevent unbounded memory growth.
+      if (existing.retrying && existing.bytes + addedBytes > 512 * 1024) {
+        logger.warn("Dropped streaming delta bytes while storage retry buffer is full.", {
+          turnId: delta.turnId,
+          messageId: delta.messageId,
+          bufferedBytes: existing.bytes,
+        });
+        return;
+      }
       existing.text += delta.text;
-      existing.bytes += Buffer.byteLength(delta.text, "utf8");
+      existing.bytes += addedBytes;
       if (!existing.retrying && existing.bytes >= 8 * 1024) this.#flush(key, true);
       return;
     }
-    this.#pending.set(key, { ...delta, bytes: Buffer.byteLength(delta.text, "utf8") });
+    this.#pending.set(key, { ...delta, bytes: addedBytes });
     this.#schedule();
   }
 
@@ -148,7 +158,9 @@ export class DeltaBuffer {
       this.#send(snapshot, pending, result.revision);
     }
     if (!failed) this.#saved();
-    if (unexpected) throw unexpected.error;
+    if (unexpected) {
+      logger.warn("Unexpected error while flushing streamed deltas.", toLogValue(unexpected.error));
+    }
   }
 
   #keep(key: string, pending: BufferedDelta): void {

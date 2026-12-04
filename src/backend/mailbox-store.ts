@@ -61,6 +61,7 @@ import { recordRestartActivity } from "./restart-activity";
 import type { StarBotDatabase } from "./starbot-database";
 
 const MAX_ATTACHMENTS = INPUT_LIMITS.attachments;
+const MAX_MAILBOX_IDEMPOTENCY_KEYS = 2_048;
 const FAILED_REQUEST_REASON_LIMIT = 2_000;
 const FAILED_REQUEST_KEY_PREFIX = "failed-request:";
 export const AUTO_RESULT_KEY_PREFIX = "auto-result:";
@@ -522,21 +523,27 @@ export class MailboxStore {
   }
 
   sideThreadWaitsFor(agentId: string, messageId: string): boolean {
-    const message = this.#state.messages.find((candidate) => candidate.id === messageId);
+    const message = this.#messageById().get(messageId);
     if (!message?.senderTaskId || message.sender.kind !== "agent") return false;
     const { senderTaskId, sender } = message;
+    const deliveredIds = new Set<string>();
+    for (const delivery of this.#state.deliveries) {
+      if (delivery.recipientAgentId === agentId) deliveredIds.add(delivery.messageId);
+    }
+    const answeredIds = new Set<string>();
+    for (const candidate of this.#state.messages) {
+      if (isAnswer(candidate) && candidate.sender.agentId === agentId && candidate.replyToMessageId) {
+        answeredIds.add(candidate.replyToMessageId);
+      }
+    }
     return this.#state.messages.some(
       (request) =>
         request.senderTaskId === senderTaskId &&
         request.sender.kind === "agent" &&
         request.sender.agentId === sender.agentId &&
         request.expectsReply !== false &&
-        this.#state.deliveries.some(
-          (delivery) => delivery.messageId === request.id && delivery.recipientAgentId === agentId,
-        ) &&
-        !this.#state.messages.some(
-          (answer) => isAnswer(answer) && answer.sender.agentId === agentId && answer.replyToMessageId === request.id,
-        ),
+        deliveredIds.has(request.id) &&
+        !answeredIds.has(request.id),
     );
   }
 
@@ -2376,13 +2383,12 @@ export class MailboxStore {
   }, Effect.uninterruptible).bind(this);
 
   chainOriginAgentId(messageId: string): string | null {
+    const byId = this.#messageById();
     const visited = new Set<string>();
-    let message = this.#state.messages.find((candidate) => candidate.id === messageId);
+    let message = byId.get(messageId);
     while (message && !visited.has(message.id)) {
       visited.add(message.id);
-      const parent = message.replyToMessageId
-        ? this.#state.messages.find((candidate) => candidate.id === message?.replyToMessageId)
-        : undefined;
+      const parent = message.replyToMessageId ? byId.get(message.replyToMessageId) : undefined;
       if (!parent) return message.sender.kind === "agent" ? message.sender.agentId : null;
       message = parent;
     }
@@ -2390,12 +2396,12 @@ export class MailboxStore {
   }
 
   replyReferenceMessageId(id: string): string | null {
-    if (this.#state.messages.some((message) => message.id === id)) return id;
+    if (this.#messageById().has(id)) return id;
     return this.#state.deliveries.find((delivery) => delivery.id === id)?.messageId ?? null;
   }
 
   #answeredRequestOf(agentId: string, reply: { replyToMessageId: string }): StoredMessage | undefined {
-    const request = this.#state.messages.find((message) => message.id === reply.replyToMessageId);
+    const request = this.#messageById().get(reply.replyToMessageId);
     return request?.sender.kind === "agent" && request.sender.agentId === agentId && request.expectsReply !== false
       ? request
       : undefined;
@@ -3128,7 +3134,7 @@ export class MailboxStore {
   }, Effect.uninterruptible).bind(this);
 
   messageHopState(messageId: string): { hopCount: number; rootRequestId: string | null } {
-    const message = this.#state.messages.find((candidate) => candidate.id === messageId);
+    const message = this.#messageById().get(messageId);
     if (!message) return { hopCount: 0, rootRequestId: null };
     return {
       hopCount: message.hopCount ?? (message.sender.kind === "agent" ? 1 : 0),
@@ -3871,6 +3877,32 @@ export class MailboxStore {
     });
   });
 
+  #messageByIdCache: { list: StoredMessage[]; length: number; map: Map<string, StoredMessage> } | undefined;
+
+  #messageById(): Map<string, StoredMessage> {
+    const list = this.#state.messages;
+    if (
+      this.#messageByIdCache &&
+      this.#messageByIdCache.list === list &&
+      this.#messageByIdCache.length === list.length
+    ) {
+      return this.#messageByIdCache.map;
+    }
+    const map = new Map<string, StoredMessage>();
+    for (const message of list) map.set(message.id, message);
+    this.#messageByIdCache = { list, length: list.length, map };
+    return map;
+  }
+
+  #pruneIdempotency(): void {
+    const entries = Object.entries(this.#state.idempotency);
+    if (entries.length <= MAX_MAILBOX_IDEMPOTENCY_KEYS) return;
+    const byId = this.#messageById();
+    const live = entries.filter(([, messageId]) => byId.has(messageId));
+    const kept = live.length > MAX_MAILBOX_IDEMPOTENCY_KEYS ? live.slice(-MAX_MAILBOX_IDEMPOTENCY_KEYS) : live;
+    this.#state.idempotency = Object.fromEntries(kept);
+  }
+
   #persist(
     eventType = "mailbox.updated",
     commandId = `mailbox:${eventType}:${randomUUID()}`,
@@ -3878,6 +3910,8 @@ export class MailboxStore {
     replaceAll = false,
   ): void {
     this.#keptConversationIndex = undefined;
+    this.#messageByIdCache = undefined;
+    this.#pruneIdempotency();
     const ownsTransaction = !this.#database.connection.isTransaction;
     const wrote = replaceAll
       ? this.#database.replaceMailboxState(commandId, this.#state, eventType, fileDeletions, true)

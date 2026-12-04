@@ -556,7 +556,13 @@ export function AgentEventBridge() {
       });
   }
 
+  let lastRuntimeSnapshotSeq = 0;
+
   function applyAgentRuntimeSnapshot(snapshot: AgentRuntimeSnapshot): void {
+    if (typeof snapshot.snapshotSeq === "number") {
+      if (snapshot.snapshotSeq < lastRuntimeSnapshotSeq) return;
+      lastRuntimeSnapshotSeq = snapshot.snapshotSeq;
+    }
     const runtimeTurns = new Map(snapshot.activeTurns.map((turn) => [turn.agentId, turn.turnId]));
     setActiveTurns((current) => keepEqualRecord(current, Object.fromEntries(runtimeTurns)));
     setTurnProgress((current) => {
@@ -639,6 +645,7 @@ export function AgentEventBridge() {
     return () => {
       readRefresh += 1;
       promptListScope += 1;
+      lastRuntimeSnapshotSeq = 0;
       unsubscribe();
       completedTurnByAgent.clear();
     };

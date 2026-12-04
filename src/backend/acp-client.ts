@@ -190,6 +190,8 @@ const ACP_STOP_GRACE_MS = 10_000;
 
 const ACP_REPEATED_TOOL_FAILURES = 5;
 
+const ACP_SAME_TOOL_FAILURE_LIMIT = 8;
+
 const ACP_STEER_ANSWER_MS = 3_000;
 
 const STEER_READ_UPDATES: ReadonlySet<string> = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call"]);
@@ -257,6 +259,7 @@ interface AcpTurn {
   approvedEditRuns: Map<string, string>;
   approvedEditsRan: Set<string>;
   repeatedFailure: { key: string; count: number } | null;
+  toolFailureCounts: Map<string, number>;
   quietNoUpdate: boolean;
   stopped: boolean;
   readonly stop: AbortController;
@@ -2528,6 +2531,7 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
       approvedEditRuns: new Map(),
       approvedEditsRan: new Set(),
       repeatedFailure: null,
+      toolFailureCounts: new Map(),
       quietNoUpdate: false,
       stopped: false,
       stop: new AbortController(),
@@ -3701,7 +3705,10 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
     const key = JSON.stringify([failed.name, failed.arguments ?? null, failed.error ?? failed.result ?? null]);
     const count = turn.repeatedFailure?.key === key ? turn.repeatedFailure.count + 1 : 1;
     turn.repeatedFailure = { key, count };
-    if (count !== ACP_REPEATED_TOOL_FAILURES || turn.stopped) return;
+    const toolName = typeof failed.name === "string" && failed.name.length > 0 ? failed.name : "tool";
+    const toolCount = (turn.toolFailureCounts.get(toolName) ?? 0) + 1;
+    turn.toolFailureCounts.set(toolName, toolCount);
+    if ((count !== ACP_REPEATED_TOOL_FAILURES && toolCount !== ACP_SAME_TOOL_FAILURE_LIMIT) || turn.stopped) return;
     Effect.runFork(
       Effect.gen({ self: this }, function* () {
         turn.failureCause = "turn_limit";
