@@ -1,10 +1,10 @@
+import { Dynamic, type JSX } from "@solidjs/web";
 import { AppLogo, type AppLogoVariant, ProviderLogo } from "@starbot/brand";
 import { usageTone } from "@starbot/team-client/plan-limits";
 import { BriefcaseBusiness, Button, buttonVariants, ContextMenu, MotionTooltip, Plug, Waypoints } from "@starbot/ui";
 import { AccountUsageDetails, AccountUsageWindowList } from "@starbot/ui/features/account/AccountUsageDetails";
 import { type AccountUsageProviderRow, accountUsageRowKey } from "@starbot/ui/features/account/account-usage-view";
 import { useText } from "@starbot/ui/text";
-import { Dynamic, type JSX } from "@solidjs/web";
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { CreditIcon } from "../credits/CreditIcon";
 import {
@@ -154,6 +154,7 @@ function UsageRings(props: {
   row: AccountUsageProviderRow;
   shared: readonly AccountUsageProviderRow[];
   onOpen: (button: HTMLElement) => void;
+  onRefresh?: (() => void) | undefined;
 }) {
   const { t, format } = useText();
   const rows = () => [props.row, ...props.shared];
@@ -182,6 +183,7 @@ function UsageRings(props: {
       card={() => <UsageCard rows={rows()} />}
       class="window-rail-usage"
       onClick={props.onOpen}
+      onPreload={props.onRefresh}
     >
       <svg class="window-rail-usage-ring" viewBox={`0 0 ${RING.size} ${RING.size}`} fill="none" aria-hidden="true">
         <For each={windows()} keyed={false}>
@@ -246,7 +248,11 @@ function providerRings(rings: readonly UsageRing[]): UsageRing[] {
   return [...byProvider.values()];
 }
 
-function MoreUsageRings(props: { rings: readonly UsageRing[]; onOpen: (button: HTMLElement) => void }) {
+function MoreUsageRings(props: {
+  rings: readonly UsageRing[];
+  onOpen: (button: HTMLElement) => void;
+  onRefresh?: (() => void) | undefined;
+}) {
   const { t } = useText();
   const rows = () => props.rings.flatMap((ring) => [ring.row, ...ring.shared]);
   return (
@@ -255,6 +261,7 @@ function MoreUsageRings(props: { rings: readonly UsageRing[]; onOpen: (button: H
       card={() => <UsageCard rows={rows()} />}
       class="window-rail-usage window-rail-usage-more"
       onClick={props.onOpen}
+      onPreload={props.onRefresh}
     >
       <svg class="window-rail-usage-ring" viewBox={`0 0 ${RING.size} ${RING.size}`} fill="none" aria-hidden="true">
         <circle
@@ -456,6 +463,7 @@ export interface PageRailProps {
   onTasks?: ((button: HTMLElement) => void) | undefined;
   onSchedule?: ((button: HTMLElement) => void) | undefined;
   onUsage: (button: HTMLElement) => void;
+  onRefreshUsage?: (() => void) | undefined;
   onLibrary?: ((button: HTMLElement) => void) | undefined;
   onProviders?: ((button: HTMLElement) => void) | undefined;
   onCrm?: ((button: HTMLElement) => void) | undefined;
@@ -666,10 +674,17 @@ export function PageRail(props: PageRailProps) {
           }}
         >
           <For each={ringLayout().shown} keyed={(ring) => accountUsageRowKey(ring.row)}>
-            {(ring) => <UsageRings row={ring().row} shared={ring().shared} onOpen={props.onUsage} />}
+            {(ring) => (
+              <UsageRings
+                row={ring().row}
+                shared={ring().shared}
+                onOpen={props.onUsage}
+                onRefresh={props.onRefreshUsage}
+              />
+            )}
           </For>
           <Show when={ringLayout().more.length > 0}>
-            <MoreUsageRings rings={ringLayout().more} onOpen={props.onUsage} />
+            <MoreUsageRings rings={ringLayout().more} onOpen={props.onUsage} onRefresh={props.onRefreshUsage} />
           </Show>
           <For each={props.customAgentUsage ?? []} keyed={(row) => row.id}>
             {(row) => <CustomAgentUsageButton row={row()} onOpen={props.onUsage} />}

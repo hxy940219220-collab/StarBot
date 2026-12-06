@@ -33,7 +33,7 @@ import {
 import type { ProviderTempOptions } from "./../provider-temp";
 import { shortenDiagnostic } from "./../stderr-diagnostics";
 import { stopProcessTree } from "../windows-process-tree";
-import { usageWindowResetSince } from "./account-usage";
+import { usageWindowHasReset, usageWindowResetSince } from "./account-usage";
 import { captureBrowser, signInPageByStarBot } from "./browser-capture";
 import { type CliCodeLogin, type CliCodePrompt, pasteCodeLoginSupported, startCliCodeLogin } from "./cli-code-login";
 import type { ProviderAccountStore, StoredProviderAccount } from "./provider-account-store";
@@ -44,6 +44,7 @@ import { UsageReadGate } from "./usage-read-gate";
 const logger = createStarBotLogger("provider-accounts");
 
 const ACCOUNT_CHECK_TTL_MS = 5 * 60_000;
+const SESSION_USAGE_STALE_MS = 15 * 60_000;
 
 export class ProviderAccountFailed extends Schema.TaggedError<ProviderAccountFailed>()("ProviderAccountFailed", {
   cause: Schema.Defect(),
@@ -114,7 +115,10 @@ export class ProviderAccounts {
   readonly #codeSignIns = new Set<string>();
   readonly #pasteLogins = new Map<string, CliCodeLogin>();
   readonly #checks = new Map<string, Fiber.Fiber<void>>();
-  readonly #usage = new Map<string, { limit: AccountUsageLimit; resetCredits: number | null | undefined }>();
+  readonly #usage = new Map<
+    string,
+    { limit: AccountUsageLimit; resetCredits: number | null | undefined; readAt: number }
+  >();
   readonly #usageGates = new Map<string, UsageReadGate>();
   readonly #models = new Map<string, AgentModelOption[]>();
 
@@ -854,10 +858,18 @@ export class ProviderAccounts {
   ) {
     const running = this.#host.agentClient(account.provider, account.id);
     if (running) return yield* this.#storeUsage(account, running, yield* this.#host.readUsage(running, model));
-    if (homeSupport(account.provider)?.usageLeavesSession) return this.#usage.get(account.id)?.limit ?? null;
+    const stored = this.#usage.get(account.id);
+    if (
+      homeSupport(account.provider)?.usageLeavesSession &&
+      stored &&
+      !usageWindowHasReset(stored.limit) &&
+      Date.now() - stored.readAt < SESSION_USAGE_STALE_MS
+    ) {
+      return stored.limit;
+    }
     const cli = this.#host.cli(account.provider);
-    if (!cli) return null;
-    return yield* Effect.acquireUseRelease(
+    if (!cli) return stored?.limit ?? null;
+    const fresh = yield* Effect.acquireUseRelease(
       this.#host.authenticate(account.provider, cli, this.environment(account)),
       ({ client }) =>
         Effect.gen({ self: this }, function* () {
@@ -865,6 +877,7 @@ export class ProviderAccounts {
         }),
       ({ client }) => this.#host.stopClient(client),
     );
+    return fresh ?? stored?.limit ?? null;
   });
 
   #storeUsage(
@@ -876,7 +889,7 @@ export class ProviderAccounts {
       const first = usage.limits[0];
       if (!first || (!first.primary && !first.secondary)) return null;
       const limit = { ...first, id: account.provider, accountId: account.id };
-      this.#usage.set(account.id, { limit, resetCredits: this.#host.resetCredits(client) });
+      this.#usage.set(account.id, { limit, resetCredits: this.#host.resetCredits(client), readAt: Date.now() });
       this.#usageGate(account.id).succeeded();
       return limit;
     });

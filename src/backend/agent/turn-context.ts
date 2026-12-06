@@ -11,6 +11,7 @@ import {
   PERSONA_TONE_RESET_REMINDER,
   personaToneTurnReminder,
   type SectionTeammates,
+  SIMPLIFIED_CHINESE_TURN_REMINDER,
   savedLoginsUpdate,
   sectionTeammatesUpdate,
 } from "./developer-instructions";
@@ -30,8 +31,10 @@ export class TurnContext {
   readonly #personaTones = new Map<string, { current: string | null; delivered: string | null | undefined }>();
   readonly #styleReminders = new Set<string>();
   readonly #memoryOff = new Set<string>();
+  readonly #languageScriptPending = new Set<string>();
 
   set(threadId: string, params: unknown, resume: boolean): void {
+    if (resume) this.#languageScriptPending.add(threadId);
     if (isDynamicRecord(params) && isString(params.agentCustomName)) {
       const name = params.agentCustomName.trim();
       const prev = this.#agentNames.get(threadId);
@@ -101,12 +104,16 @@ export class TurnContext {
           file ? instructionsFileUpdate(file.delivered, file.current) : null,
           logins ? savedLoginsUpdate(logins.delivered, logins.current) : null,
           this.#styleReminders.has(threadId) ? NATURAL_TURN_REMINDER : null,
+          this.#languageScriptPending.has(threadId) ? SIMPLIFIED_CHINESE_TURN_REMINDER : null,
           personaBlock,
         ].filter((block): block is string => block !== null);
     if (agentName && !command) agentName.delivered = agentName.current;
     if (personaTone && !command) personaTone.delivered = personaTone.current;
     if (memory) memory.delivered = command ? null : memory.current;
-    if (!command) this.#memoryOff.delete(threadId);
+    if (!command) {
+      this.#memoryOff.delete(threadId);
+      this.#languageScriptPending.delete(threadId);
+    }
     if (teammates) teammates.delivered = command ? undefined : teammates.current;
     if (file) file.delivered = command ? undefined : file.current;
     if (logins) logins.delivered = command ? undefined : logins.current;
@@ -137,6 +144,7 @@ export class TurnContext {
     this.#savedLogins.delete(threadId);
     this.#styleReminders.delete(threadId);
     this.#memoryOff.delete(threadId);
+    this.#languageScriptPending.delete(threadId);
   }
 }
 

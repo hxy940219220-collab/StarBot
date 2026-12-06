@@ -214,7 +214,19 @@ export function transcribeRecording(
   form.set("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "audio.wav");
   form.set("model", model);
   form.set("response_format", "json");
-  if (language !== AUTOMATIC_VOICE_LANGUAGE) form.set("language", language);
+  if (language !== AUTOMATIC_VOICE_LANGUAGE) {
+    form.set("language", language);
+    const lower = language.toLowerCase();
+    if (
+      (lower === "zh" || lower.startsWith("zh-")) &&
+      !lower.includes("tw") &&
+      !lower.includes("hk") &&
+      !lower.includes("mo") &&
+      !lower.includes("hant")
+    ) {
+      form.set("prompt", "以下是普通话的简体中文句子。");
+    }
+  }
   const startedAt = Date.now();
   return exchange(
     fetcher,

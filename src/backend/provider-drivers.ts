@@ -47,7 +47,12 @@ import { claudeModelName, modelsAfterOpenCodeDiscoveryFailure, serviceTierFields
 import type { TurnContext } from "./agent/turn-context";
 import type { AgentClient } from "./agent-client";
 import { ANTIGRAVITY_TOKEN_FILE, importAntigravityToken } from "./antigravity-token-import";
-import { readAntigravityEmail, readAntigravityQuota, readAntigravityValidationLink } from "./antigravity-usage";
+import {
+  hasValidAntigravityAccessToken,
+  readAntigravityEmail,
+  readAntigravityQuota,
+  readAntigravityValidationLink,
+} from "./antigravity-usage";
 import { CodexAppServerClient } from "./app-server-client";
 import { ClaudeAgentClient } from "./claude-client";
 import {
@@ -239,11 +244,11 @@ type ProviderCodeSignIn =
   | { kind: "cli"; flow: "device" | "paste" | "link"; command: ProviderSignInCommand }
   | (Omit<AcpAuthenticateSignIn, "kind"> & { readonly kind: "acp-delegated" });
 
-function antigravityTokenFile(context: ProviderClientContext): string {
+export function antigravityTokenFile(context: ProviderClientContext): string {
   return join(antigravityAppDataDir({ ...process.env, ...context.accountEnvironment }), ANTIGRAVITY_TOKEN_FILE);
 }
 
-function antigravityUsesSavedKey(context: ProviderClientContext): boolean {
+export function antigravityUsesSavedKey(context: ProviderClientContext): boolean {
   return Boolean(context.apiKey("antigravity")) && !context.accountEnvironment;
 }
 
@@ -1319,13 +1324,25 @@ export const BUILT_IN_PROVIDER_DRIVERS: readonly BuiltInProviderDriver[] = [
           antigravityUsesSavedKey(context)
             ? Effect.succeed({ email: null })
             : readAntigravityEmail(antigravityTokenFile(context)).pipe(Effect.map((email) => ({ email }))),
-        readRateLimits: (_connection, model) =>
+        readRateLimits: (connection, model) =>
           antigravityUsesSavedKey(context)
             ? Effect.succeed({ rateLimits: null, rateLimitsByLimitId: null })
-            : readAntigravityQuota({
-                tokenFile: antigravityTokenFile(context),
-                model,
-                ...(context.systemProxyFetch ? { fetch: context.systemProxyFetch } : {}),
+            : Effect.gen(function* () {
+                const tokenFile = antigravityTokenFile(context);
+                const quotaOptions = {
+                  tokenFile,
+                  model,
+                  ...(context.systemProxyFetch ? { fetch: context.systemProxyFetch } : {}),
+                };
+                const initial = yield* readAntigravityQuota(quotaOptions);
+                if (initial.rateLimits) return initial;
+                if (yield* hasValidAntigravityAccessToken(tokenFile)) return initial;
+                // Access tokens expire after 1 hour; opening a lightweight discovery session prompts
+                // the running Antigravity ACP process to refresh antigravity-oauth-token on disk.
+                yield* Effect.tryPromise(() =>
+                  connection.newSession({ cwd: discoveryFolder("antigravity"), mcpServers: [] }),
+                ).pipe(Effect.ignore);
+                return yield* readAntigravityQuota(quotaOptions);
               }),
         readVerificationLink: () =>
           antigravityUsesSavedKey(context)

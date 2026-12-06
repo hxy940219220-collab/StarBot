@@ -53,6 +53,7 @@ import {
   reportsMissingProcessorFeature,
   unsupportedKernelReason,
 } from "./../agent-client";
+import { hasValidAntigravityAccessToken, readAntigravityQuota } from "../antigravity-usage";
 import { AppServerError, CodexAppServerClient } from "./../app-server-client";
 import {
   type AgentCliInfo,
@@ -88,6 +89,8 @@ import {
 import { ProviderSignInError } from "../provider-client-effects";
 import {
   antigravityTemp,
+  antigravityTokenFile,
+  antigravityUsesSavedKey,
   BUILT_IN_PROVIDER_DRIVERS,
   isKeyAccountSupport,
   type ProviderClientContext,
@@ -205,6 +208,7 @@ const CODEX_SERVICE_UNREACHABLE = new Set([
 function isCodexServiceUnreachable(error: unknown): boolean {
   return error instanceof AppServerError && CODEX_SERVICE_UNREACHABLE.has(error.message);
 }
+const ANTIGRAVITY_TOKEN_REFRESH_INTERVAL_MS = 15 * 60_000;
 const PROVIDER_RESTART_POLL_MS = 1_000;
 const PROVIDER_BACKGROUND_WORK_WAIT_MS = 4 * 60 * 60_000;
 const FAILED_MODEL_LIST_RETRY_DELAYS_MS = [2_000, 15_000];
@@ -382,6 +386,7 @@ export class ProviderRuntime implements ProviderPort {
   readonly #relistedAfterFailure = new WeakSet<AgentClient>();
   readonly #reportedMcpFailures = new Set<string>();
   readonly #lastUsage = new Map<AgentProvider, AccountUsage["limits"][number]>();
+  readonly #lastUsageAt = new Map<AgentProvider, number>();
   readonly #poolInUse = new Map<AgentProvider, string | null>();
   readonly #resetCredits = new WeakMap<AgentClient, number | null>();
   readonly #ownResetCredits = new Map<AgentProvider, number | null>();
@@ -1042,6 +1047,45 @@ export class ProviderRuntime implements ProviderPort {
             usage = normalizeAccountUsage(
               yield* readKimiUsage(isPythonKimiCli(cli), env).pipe(toProviderOperationFailed, deadline),
             );
+          } else if (provider === "antigravity") {
+            if (antigravityUsesSavedKey(this.#credentials)) return null;
+            const tokenFile = antigravityTokenFile(this.#credentials);
+            const hasValidToken = yield* hasValidAntigravityAccessToken(tokenFile);
+            const last = this.#lastUsage.get(provider);
+            const lastReadAt = this.#lastUsageAt.get(provider) ?? 0;
+            if (hasValidToken) {
+              const direct = normalizeAccountUsage(
+                yield* readAntigravityQuota({
+                  tokenFile,
+                  model: defaultUsageModel(provider) ?? null,
+                  ...(this.#credentials.systemProxyFetch ? { fetch: this.#credentials.systemProxyFetch } : {}),
+                }).pipe(toProviderOperationFailed, deadline),
+              );
+              const directLimit = direct.limits[0];
+              if (directLimit && (directLimit.primary || directLimit.secondary)) {
+                this.#keepUsage(provider, direct);
+                return { ...directLimit, id: provider };
+              }
+            }
+            const released = this.#released.has(provider) && !this.#clients.has(provider);
+            if (released) {
+              if (last && !usageWindowHasReset(last) && Date.now() - lastReadAt < ANTIGRAVITY_TOKEN_REFRESH_INTERVAL_MS)
+                return last;
+              if (this.#startPaused(provider)) return keptReading(provider);
+              const cli = this.#cli.get(provider);
+              if (!cli) return last ?? null;
+              usage = yield* this.#readReleasedUsage(provider, cli, defaultUsageModel(provider)).pipe(deadline);
+              const first = usage.limits[0];
+              if (!first || (!first.primary && !first.secondary)) return last ?? null;
+            } else {
+              if (this.#startPaused(provider)) return keptReading(provider);
+              if (!this.#clients.has(provider)) yield* this.ensureProvider(provider);
+              const client = this.#clients.get(provider);
+              if (!client) return last ?? null;
+              usage = yield* this.#refreshUsage(client, defaultUsageModel(provider), false).pipe(deadline);
+              const first = usage.limits[0];
+              if (!first || (!first.primary && !first.secondary)) return last ?? null;
+            }
           } else {
             if (!agentProviderDescriptor(provider).reportsUsage) return null;
             const codexType = provider === "codex" ? this.#accounts.get(provider)?.type : undefined;
@@ -1378,6 +1422,7 @@ export class ProviderRuntime implements ProviderPort {
     this.#usageUnreported.delete(provider);
     this.#usageReadFailed.delete(provider);
     this.#lastUsage.set(provider, { ...limit, id: provider });
+    this.#lastUsageAt.set(provider, Date.now());
   }
 
   #noteUsageReadFailure(provider: AgentProvider, error: { readonly cause: unknown }, forgets: number): void {
@@ -1389,6 +1434,7 @@ export class ProviderRuntime implements ProviderPort {
   #forgetUsage(provider: AgentProvider): void {
     this.#usageGate(provider).reset();
     this.#lastUsage.delete(provider);
+    this.#lastUsageAt.delete(provider);
     this.#usageReadFailed.delete(provider);
     this.#usageForgets.set(provider, (this.#usageForgets.get(provider) ?? 0) + 1);
     this.#ownResetCredits.delete(provider);

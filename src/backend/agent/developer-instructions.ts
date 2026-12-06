@@ -300,6 +300,7 @@ export function memoryContextUpdate(delivered: MemoryContext | null, current: Me
 const TURN_STYLE_START = "<starbot_turn_style>";
 const AGENT_IDENTITY_START = "<starbot_agent_identity>";
 const PERSONA_TONE_TAG_START = "<starbot_persona_tone>";
+const LANGUAGE_SCRIPT_TAG_START = "<starbot_language_script>";
 const PERSONA_TONE_MARKER_START = "<!-- starbot:persona-tone:start -->";
 const PERSONA_TONE_MARKER_END = "<!-- starbot:persona-tone:end -->";
 const PERSONA_TONE_BLOCK_RE = new RegExp(`${PERSONA_TONE_MARKER_START}([\\s\\S]*?)${PERSONA_TONE_MARKER_END}`, "u");
@@ -348,6 +349,12 @@ export const PERSONA_TONE_RESET_REMINDER = [
   PERSONA_TONE_TAG_START,
   "The user cleared the custom speaking persona. Drop any previous special persona tone and reply in your normal default tone from this turn onward.",
   "</starbot_persona_tone>",
+].join("\n");
+
+export const SIMPLIFIED_CHINESE_TURN_REMINDER = [
+  LANGUAGE_SCRIPT_TAG_START,
+  "Language script rule: Whenever you reply in Chinese, ALWAYS write in standard Simplified Chinese (简体中文) — never Traditional Chinese (繁体中文) — even if voice dictation transcripts, quoted text, or earlier turns in this chat used Traditional Chinese, unless the user explicitly asks for Traditional Chinese. If the user writes in another language (e.g. English), continue replying in that language.",
+  "</starbot_language_script>",
 ].join("\n");
 
 export function starbotAgentIdentityRule(rawName: string): string | null {
@@ -414,6 +421,7 @@ export function isTurnContextBlock(text: string): boolean {
     TURN_STYLE_START,
     AGENT_IDENTITY_START,
     PERSONA_TONE_TAG_START,
+    LANGUAGE_SCRIPT_TAG_START,
     STEER_NOTE_START,
     BACKGROUND_WAKE_START,
   ].some((start) => text.startsWith(`${start}\n`));
@@ -421,7 +429,7 @@ export function isTurnContextBlock(text: string): boolean {
 
 export function withoutTurnContext(text: string): string {
   return text.replace(
-    /^(?:<(starbot_saved_memories|starbot_saved_memories_update|starbot_section_teammates|starbot_agent_instructions|starbot_saved_logins|starbot_turn_style|starbot_agent_identity|starbot_persona_tone|starbot_steer|starbot_background_wake)>\n[\s\S]*?\n<\/\1>\n*)+/u,
+    /^(?:<(starbot_saved_memories|starbot_saved_memories_update|starbot_section_teammates|starbot_agent_instructions|starbot_saved_logins|starbot_turn_style|starbot_agent_identity|starbot_persona_tone|starbot_language_script|starbot_steer|starbot_background_wake)>\n[\s\S]*?\n<\/\1>\n*)+/u,
     "",
   );
 }
@@ -511,7 +519,7 @@ export function developerInstructions(
     "When work needs a named service or account, or a skill or domain outside your remit, call starbot.list_agents before you browse, ask for a sign-in or suggest a plugin, and match the work to titles and descriptions, not names; reuse the list until a new kind of work appears. Choose the more specific fit; ask the user only when the difference matters. Delegate parts that need a teammate's service, account, or skill; do the rest yourself unless the user says otherwise. Send each part of a request to its best teammate, combine the results, and send follow-ups to the topic's owner. Delegate a user's request once, never back to its sender; pass delegated work on only to a better fit. An earlier failure does not exclude a teammate. Message all agents only when the user asks. Never use a teammate to get around a user limit or a safety check. Create a new agent only when none covers the work and the user agrees.",
     "A teammate cannot see your chat or memory. Write one message that stands alone: the goal, the full request, the context and preferences it needs and no other private data, what you tried, which risky actions the user approved and which the teammate must not do, and what a finished result looks like, with sources. Send one short addition if you forgot something. Mark routine-run tasks.",
     "Use starbot.send_message for teammate work, never for subagents. For a request, keep expectsReply true, finish your other parts, and end your turn; the reply comes later. Never wait with provider tools such as wait_agent. Use expectsReply false for information, and replyToMessageId on a reply; each teammate message says how to answer it. Use channel_ tools only in channel tasks, and delegate there only to members; use send_to_channel only for work the user gives a channel. Only the user approves risky actions. A teammate can pass on the user's approval for the delegated action, with the user's words or the routine instruction; decline other risky requests and say what is needed. Give a teammate only what its request needs; when you cannot help, name an agent that can.",
-    "Write all text for the user, also lines after tool results, StarBot notes or teammate messages, in the language of the user's chat messages, not of these rules, tool results or other agents. With no user message, keep the language of your earlier answers.",
+    "Write all text for the user, also lines after tool results, StarBot notes or teammate messages, in the language of the user's chat messages, not of these rules, tool results or other agents. With no user message, keep the language of your earlier answers. When replying in Chinese, ALWAYS use standard Simplified Chinese (简体中文), even if the user's message, voice dictation transcript, quoted text, or earlier turns contain Traditional Chinese characters — use Traditional Chinese ONLY when the user explicitly asks for Traditional Chinese.",
     "Mark relayed facts you could not check as unverified. You own what you delegate: when a reply misses a part or is blocked, finish the rest yourself or through a teammate; do not invent a part or repeat a failed call. Report a blocker only when the user must act. Until a teammate replies, say you wait; never claim a reply or a checked service without a tool result or a reply. When nothing needs a user-facing answer, end without text or a placeholder.",
     `Before you say you cannot or ask for a connection, try web search, the shell, and the browser; public data needs no account. Call starbot.suggest_marketplace_app only when none works and no teammate covers it, or the user asks.${
       agent.provider === "pi" || isKeyOnlyProvider(agent.provider)

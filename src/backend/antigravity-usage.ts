@@ -151,6 +151,15 @@ function isGoogleAccountLink(link: string | undefined): link is string {
   return url.protocol === "https:" && url.hostname === "accounts.google.com";
 }
 
+export const hasValidAntigravityAccessToken = Effect.fn("AntigravityUsage.hasValidAccessToken")(function* (
+  tokenFile: string,
+) {
+  return yield* Effect.tryPromise(() => readFile(tokenFile, "utf8")).pipe(
+    Effect.map((text) => validAccessToken(text) !== null),
+    Effect.orElseSucceed(() => false),
+  );
+});
+
 export const readAntigravityEmail = Effect.fn("AntigravityUsage.readEmail")(function* (tokenFile: string) {
   return yield* Effect.tryPromise(() => readFile(tokenFile, "utf8")).pipe(
     Effect.map((text) => Option.getOrNull(decodeTokenFileEmail(text))?.id_token_email?.trim() || null),

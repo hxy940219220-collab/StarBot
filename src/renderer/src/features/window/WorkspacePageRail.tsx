@@ -6,6 +6,7 @@ import { useText } from "@starbot/ui/text";
 import { appPort } from "../../app-port";
 import { useLayout } from "../../layout";
 import { usePlatform } from "../../platform";
+import { useAuth } from "../account/account-context";
 import { useAgents } from "../agents/agents-context";
 import { useCustomAgents } from "../custom-agents/custom-agents-context";
 import { serverHasStorage } from "../files/storage-usage";
@@ -25,7 +26,8 @@ import { useWindowPage } from "./window-page-context";
 export function WorkspacePageRail(props: { hidden: boolean }) {
   const text = useText();
   const windowPage = useWindowPage();
-  const { openAgentSetup } = useAgents();
+  const auth = useAuth();
+  const { openAgentSetup, refreshHostAccountUsage } = useAgents();
   const { openAppSettings, setSkillsMarketplaceOpen, setPendingPluginSlug, setPendingPluginConnect } = useSettings();
   const usage = useUsage();
   const updates = useUpdates();
@@ -76,6 +78,15 @@ export function WorkspacePageRail(props: { hidden: boolean }) {
     }
     return page === "pricing" ? null : page;
   };
+  let lastHoverUsageRefreshAt = 0;
+  function refreshUsageOnHover(): void {
+    const now = Date.now();
+    if (now - lastHoverUsageRefreshAt < 15_000) return;
+    lastHoverUsageRefreshAt = now;
+    const targetKey = auth.accountUsageTargetKey();
+    void refreshHostAccountUsage().catch(() => undefined);
+    if (targetKey) void auth.refreshAccountUsage(targetKey).catch(() => undefined);
+  }
   return (
     <PageRail
       hidden={props.hidden}
@@ -94,6 +105,7 @@ export function WorkspacePageRail(props: { hidden: boolean }) {
       onAgents={() => windowPage.showAgents()}
       onSchedule={windowPage.openSchedule}
       onUsage={windowPage.openUsage}
+      onRefreshUsage={refreshUsageOnHover}
       onLibrary={serverHasStorage(activeServer()) ? windowPage.openLibrary : undefined}
       onProviders={openProviders()}
       onCrm={crmRailAction()}
